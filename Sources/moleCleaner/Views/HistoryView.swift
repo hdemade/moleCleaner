@@ -37,7 +37,7 @@ struct HistoryView: View {
                         .width(70)
                     TableColumn("Éléments") { session in Text("\(session.items ?? 0)").monospacedDigit() }
                         .width(70)
-                    TableColumn("Taille") { session in Text(session.size ?? "—").monospacedDigit() }
+                    TableColumn("Taille") { session in Text(session.size.map(MoleText.units) ?? "—").monospacedDigit() }
                         .width(80)
                     TableColumn("Supprimés / Corbeille / Ignorés") { session in
                         let actions = session.actions

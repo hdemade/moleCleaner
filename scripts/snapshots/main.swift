@@ -23,12 +23,18 @@ final class Snapshotter {
         model.clean.scan()
         try? await Task.sleep(for: .seconds(5))
 
-        let pages: [(Page, Double)] = [(.status, 4), (.purge, 10), (.installers, 8), (.uninstall, 12), (.optimize, 20), (.history, 5), (.clean, 45)]
+        let pages: [(Page, Double)] = [(.status, 4), (.analyze, 75), (.duplicates, 2), (.purge, 10), (.installers, 8), (.uninstall, 12), (.optimize, 20), (.history, 5), (.clean, 45)]
         for (page, delay) in pages {
             model.page = page
             try? await Task.sleep(for: .seconds(delay))
             snap(window.contentView, name: page.rawValue)
         }
+
+        // Analyse à la largeur minimale de la fenêtre : les noms doivent rester lisibles.
+        window.setContentSize(NSSize(width: 860, height: 560))
+        model.page = .analyze
+        try? await Task.sleep(for: .seconds(4))
+        snap(window.contentView, name: "analyze-narrow")
 
         let menu = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 380),
                             styleMask: [.borderless], backing: .buffered, defer: false)

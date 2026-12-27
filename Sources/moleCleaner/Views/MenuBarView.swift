@@ -15,7 +15,7 @@ struct MenuBarView: View {
                 .frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("moleCleaner").font(.headline)
-                    Text(snap?.health_score_msg.map { "Santé : \($0)" } ?? "Connexion à Mole…")
+                    Text(snap?.health_score_msg.map { "Santé : \(MoleText.localize($0))" } ?? "Connexion à Mole…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

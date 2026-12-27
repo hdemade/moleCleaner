@@ -60,7 +60,7 @@ struct DiskItemsView: View {
     private var table: some View {
         Table(store.items.sorted(using: sortOrder), sortOrder: $sortOrder) {
             TableColumn("") { item in
-                Toggle("", isOn: Binding(
+                Toggle(item.name, isOn: Binding(
                     get: { store.selection.contains(item.path) },
                     set: { on in
                         if on { store.selection.insert(item.path) } else { store.selection.remove(item.path) }
@@ -75,7 +75,9 @@ struct DiskItemsView: View {
                     Text(item.name).lineLimit(1)
                 }
             }
-            TableColumn(store.kind == .purge ? "Projet" : "Source", value: \.source)
+            TableColumn(store.kind == .purge ? "Projet" : "Source", value: \.source) { item in
+                Text(store.kind == .purge ? item.source : MoleText.localize(item.source))
+            }
                 .width(min: 90, ideal: 140)
             TableColumn("Emplacement", value: \.path) { item in
                 Text((item.path as NSString).deletingLastPathComponent.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
@@ -85,7 +87,7 @@ struct DiskItemsView: View {
                     .help(item.path)
             }
             TableColumn("Taille", value: \.bytes) { item in
-                Text(item.sizeText).monospacedDigit()
+                Text(MoleText.units(item.sizeText)).monospacedDigit()
             }
             .width(min: 70, ideal: 90)
         }

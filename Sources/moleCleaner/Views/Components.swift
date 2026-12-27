@@ -154,10 +154,14 @@ func healthColor(_ score: Int) -> Color {
 
 struct LogLineRow: View {
     let line: LogLine
+    /// `nil` dans les journaux, qui gardent le texte d'origine de Mole.
+    var mode: MoleText.Mode?
+
+    private var text: String { mode.map { MoleText.localize(line.text, mode: $0) } ?? line.text }
 
     var body: some View {
         if line.kind == .section {
-            Text(line.text)
+            Text(text)
                 .font(.callout.weight(.semibold))
                 .padding(.top, 6)
         } else {
@@ -165,8 +169,8 @@ struct LogLineRow: View {
                 if let symbol = line.kind.symbol {
                     Image(systemName: symbol).foregroundStyle(line.kind.tint).font(.caption)
                 }
-                Text(line.text)
-                    .font(.system(.callout, design: .monospaced))
+                Text(text)
+                    .font(mode == nil ? .system(.callout, design: .monospaced) : .callout)
                     .foregroundStyle(line.kind == .sub ? .secondary : .primary)
                     .textSelection(.enabled)
             }
@@ -342,7 +346,7 @@ struct RunHero: View {
 
     /// Pendant l'exécution : l'étape en cours, lue sur la dernière ligne utile du journal.
     private var caption: String {
-        if running { return currentStep ?? hint }
+        if running { return currentStep.map { MoleText.localize($0) } ?? hint }
         if case .failed(let message) = session.state { return message }
         return session.summary == nil ? hint : ""
     }
@@ -392,11 +396,12 @@ struct RunHero: View {
 
 struct SummaryBox: View {
     let summary: MoleSummary
+    var mode = MoleText.Mode.done
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(summary.heading).font(.headline)
-            ForEach(summary.details, id: \.self) { detail in
+            Text(MoleText.localize(summary.heading, mode: mode)).font(.headline)
+            ForEach(MoleText.summaryDetails(summary.details, mode: mode), id: \.self) { detail in
                 Text(detail).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }
