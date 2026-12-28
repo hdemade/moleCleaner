@@ -44,6 +44,8 @@ enum MoleParse {
             let text = trimmed.dropFirst(glyph.count).trimmingCharacters(in: .whitespaces)
             return (kind, text)
         }
+        // Mole 1.77 n'écrit plus ce titre en majuscules et ne lui met pas de glyphe.
+        if trimmed == "Performance diagnosis" { return (.section, trimmed) }
         // Titres en majuscules (ex. « PERFORMANCE DIAGNOSIS »)
         if trimmed.count > 3, trimmed == trimmed.uppercased(), trimmed.rangeOfCharacter(from: .lowercaseLetters) == nil,
            trimmed.rangeOfCharacter(from: .letters) != nil, !trimmed.contains(":") {
@@ -160,20 +162,26 @@ extension MoleParse {
         }
         preview.categories = sections.map { section in
             CleanCategory(title: section.title, entries: section.entries.compactMap { line in
-                guard line.kind != .sub else { return nil }
+                // Les chemins listés sous un élément (Homebrew) ne sont pas des éléments.
+                guard line.kind != .sub, !line.text.hasPrefix("~"), !line.text.hasPrefix("/") else { return nil }
+                // Depuis Mole 1.77, l'aperçu marque d'un « ○ » (et non « → ») ce qui sera nettoyé.
+                let kind = line.kind == .plain ? .action : line.kind
                 let parts = line.text.components(separatedBy: " · ")
                 let label = parts.first ?? line.text
                 var detail = parts.dropFirst().joined(separator: " · ")
                 if detail.hasSuffix(" dry") { detail = String(detail.dropLast(4)) }
-                return CleanEntry(kind: line.kind, label: label, detail: detail, bytes: bytes(in: detail))
+                return CleanEntry(kind: kind, label: label, detail: detail, bytes: bytes(in: detail))
             })
         }
         preview.summary = summary(from: lines)
         if let stats = preview.summary?.details.first(where: { $0.hasPrefix("Potential space:") }) {
-            let fields = stats.components(separatedBy: " | ")
+            // « Potential space: 1.2GB | Items: 183 » ou, depuis Mole 1.77, « Potential space: 1.2GB · 183 items ».
+            let fields = stats.replacingOccurrences(of: " · ", with: " | ").components(separatedBy: " | ")
             preview.potentialText = fields.first?.replacingOccurrences(of: "Potential space: ", with: "")
             if let items = fields.first(where: { $0.hasPrefix("Items: ") }) {
                 preview.itemCount = Int(items.dropFirst(7))
+            } else if let items = fields.first(where: { $0.hasSuffix(" items") || $0.hasSuffix(" item") }) {
+                preview.itemCount = Int(items.prefix(while: \.isNumber))
             }
         }
         return preview

@@ -60,6 +60,8 @@ final class Snapshotter {
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
+    // Les images n'ont pas de fond : en mode sombre, le texte y serait blanc sur blanc.
+    app.appearance = NSAppearance(named: .aqua)
     let snapper = Snapshotter(output: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "build/snapshots")
     Task { await snapper.run() }
     app.run()
