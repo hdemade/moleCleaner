@@ -16,6 +16,8 @@ struct AnalyzeSlice: Identifiable, Hashable {
     /// Taille encore estimée : l'analyse détaillée est en cours.
     var pending = false
     var modified: Date?
+    /// Capacité du disque pour un disque externe : son pourcentage se lit par rapport à lui-même.
+    var capacity: Int64?
 
     var canOpen: Bool { isDirectory && path != nil }
 }
@@ -229,6 +231,10 @@ struct AnalyzeView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         section(isOverview ? "Répartition" : "Contenu", rows: rows, total: total, slices: slices, store: store)
                         if isOverview {
+                            let disks = otherDiskRows(result, store: store)
+                            if !disks.isEmpty {
+                                section("Autres disques", rows: disks, total: total, slices: [], store: store)
+                            }
                             let insights = insightRows(result)
                             if !insights.isEmpty {
                                 section("À surveiller", rows: insights, total: total, slices: [], store: store)
@@ -311,7 +317,7 @@ struct AnalyzeView: View {
                 ForEach(rows) { row in
                     // Les lignes regroupées dans « Autres éléments » éclairent cette part du graphique.
                     let chartID = sliceIDs.contains(row.id) ? row.id : (sliceIDs.isEmpty ? nil : Self.othersID)
-                    rowView(row, total: total, largest: largest, store: store)
+                    rowView(row, total: row.capacity ?? total, largest: row.capacity ?? largest, store: store)
                         .onHover { inside in
                             if inside { highlighted = chartID } else if highlighted == chartID { highlighted = nil }
                         }
@@ -461,7 +467,8 @@ struct AnalyzeView: View {
     /// compté ailleurs, pour correspondre au disque ; le reste de l'espace utilisé va au système.
     private func overview(_ result: AnalyzeResult, store: AnalyzeStore,
                           capacity: VolumeCapacity?) -> (rows: [AnalyzeSlice], slices: [AnalyzeSlice]) {
-        let main = result.entries.filter { !$0.isInsight && $0.size > 0 }
+        // Les autres disques ont leur propre section : l'anneau ne montre que le disque de démarrage.
+        let main = result.entries.filter { !$0.isInsight && !$0.isOtherDisk && $0.size > 0 }
         // Emplacement le plus proche qui contient chaque entrée.
         var parentOf: [String: String] = [:]
         for entry in main {
@@ -503,6 +510,18 @@ struct AnalyzeView: View {
             slices += extra
         }
         return (rows, slices)
+    }
+
+    private func otherDiskRows(_ result: AnalyzeResult, store: AnalyzeStore) -> [AnalyzeSlice] {
+        result.entries
+            .filter { !$0.isInsight && $0.isOtherDisk && $0.size > 0 }
+            .map { entry in
+                let capacity = store.volumes[entry.path]
+                let detail = capacity.map { "\(Format.bytes($0.available)) libres sur \(Format.bytes($0.total))" }
+                return AnalyzeSlice(id: entry.path, name: entry.name, detail: detail ?? Self.shortPath(entry.path),
+                                    path: entry.path, bytes: store.refinedSize(of: entry), isDirectory: entry.isDirectory,
+                                    color: Self.otherColor, pending: store.isRefining(entry.path), capacity: capacity?.total)
+            }
     }
 
     private func insightRows(_ result: AnalyzeResult) -> [AnalyzeSlice] {

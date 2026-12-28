@@ -35,11 +35,17 @@ final class TerminalSession: Identifiable {
     private(set) var rawLines: [String] = []
     private(set) var state: State = .running
     var passwordRequest: PasswordRequest?
+    /// Vrai si la tâche a été arrêtée depuis l'app : son code de sortie n'est alors pas une anomalie.
+    private(set) var wasInterrupted = false
 
     private var process: StreamingProcess?
     private let responders: [Responder]
     private var lastHandledTail = ""
+    /// Invite en attente de notre réponse automatique, jusqu'à ce que Mole passe à la ligne.
+    private var pendingPrompt: String?
     private var declined = false
+    /// Mole attend un mot de passe, que la feuille qui le demande soit encore affichée ou non.
+    private var awaitingPassword = false
     private var sawSorry = false
     private var nextLineID = 0
     var onFinish: ((Int32) -> Void)?
@@ -87,18 +93,27 @@ final class TerminalSession: Identifiable {
 
     func submitPassword(_ password: String) {
         process?.write(password + "\n")
+        awaitingPassword = false
         passwordRequest = nil
         sawSorry = false
     }
 
     func declinePassword() {
         declined = true
+        awaitingPassword = false
         passwordRequest = nil
         process?.write("\n")
     }
 
+    /// Affiche de nouveau la demande si sa feuille a été fermée sans réponse : sinon la tâche attendrait sans fin.
+    func restorePasswordRequest() {
+        guard isRunning, awaitingPassword, passwordRequest == nil else { return }
+        passwordRequest = PasswordRequest(retry: sawSorry)
+    }
+
     func cancel() {
         guard isRunning else { return }
+        wasInterrupted = true
         process?.write("\u{03}")
         let proc = process
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { proc?.terminate() }
@@ -107,7 +122,10 @@ final class TerminalSession: Identifiable {
     // MARK: - Sortie
 
     private func handle(lines raw: [String], tail rawTail: String) {
-        if !raw.isEmpty { lastHandledTail = "" }
+        if !raw.isEmpty {
+            lastHandledTail = ""
+            pendingPrompt = nil
+        }
         for line in raw {
             let clean = ANSI.cleanLine(line)
             if clean.contains(Self.passwordMarker) || isPasswordPrompt(clean) { continue }
@@ -124,15 +142,32 @@ final class TerminalSession: Identifiable {
             if declined {
                 process?.write("\n")
             } else {
+                awaitingPassword = true
                 passwordRequest = PasswordRequest(retry: sawSorry)
             }
             return
         }
+        // Le terminal réaffiche notre réponse à la suite de l'invite : ce n'est pas une nouvelle question.
+        if let pendingPrompt, tail.hasPrefix(pendingPrompt) { return }
         for responder in responders where tail.contains(responder.contains) {
             lastHandledTail = tail
-            process?.write(responder.reply)
+            pendingPrompt = tail
             append(tail)
+            answer(responder.reply, to: tail, after: 0.5, attemptsLeft: 5)
             return
+        }
+    }
+
+    /// Mole affiche son invite, puis efface les touches déjà reçues avant de lire la réponse : une
+    /// réponse immédiate peut donc se perdre. On attend un peu, puis on recommence s'il ne réagit pas.
+    private func answer(_ reply: String, to prompt: String, after delay: Double, attemptsLeft: Int) {
+        guard attemptsLeft > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isRunning, !self.wasInterrupted, self.pendingPrompt == prompt else { return }
+                self.process?.write(reply)
+                self.answer(reply, to: prompt, after: 2, attemptsLeft: attemptsLeft - 1)
+            }
         }
     }
 
@@ -150,6 +185,7 @@ final class TerminalSession: Identifiable {
     }
 
     private func finish(_ status: Int32) {
+        awaitingPassword = false
         passwordRequest = nil
         if case .running = state { state = .finished(status) }
         onFinish?(status)

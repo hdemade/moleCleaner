@@ -3,7 +3,6 @@ import SwiftUI
 struct UninstallView: View {
     @Environment(AppModel.self) private var model
     @LocalState private var confirming = false
-    @LocalState private var blockedVolumes: [String] = []
 
     var body: some View {
         @Bindable var store = model.uninstall
@@ -13,11 +12,13 @@ struct UninstallView: View {
                         symbol: "trash",
                         runningTitle: "Désinstallation en cours…",
                         doneTitle: "Désinstallation terminée",
-                        hint: "Les apps et leurs fichiers associés partent à la Corbeille.") { store.dismissSession() }
+                        interruptedTitle: "Désinstallation interrompue",
+                        hint: "Les apps et leurs fichiers associés partent à la Corbeille.",
+                        interruptedHint: "Ce qui était déjà déplacé se trouve dans la Corbeille. Le reste n'a pas été touché.") { store.dismissSession() }
             } else {
                 PageIntro(text: "Désinstalle des apps avec leurs préférences, caches, agents de lancement et fichiers cachés. Cocher une app affiche exactement ce que Mole supprimerait. Tout part à la Corbeille.")
                 if let error = store.lastError { ErrorBanner(message: error) }
-                if !blockedVolumes.isEmpty { volumesNotice }
+                if store.needsDiskAccess { accessNotice }
                 if store.loading {
                     ProgressView("Inventaire des applications…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -46,12 +47,11 @@ struct UninstallView: View {
                 ToolbarItem(placement: .primaryAction) { RefreshButton() }
                 ToolbarItem(placement: .primaryAction) {
                     MainActionButton(title: "Désinstaller…", symbol: "trash") { confirming = true }
-                        .disabled(store.selection.isEmpty || model.lock.active != nil)
+                        .disabled(!store.isSelectionReady || model.lock.active != nil)
                 }
             }
         }
         .task {
-            blockedVolumes = VolumeAccess.unreadableVolumes()
             if store.apps.isEmpty { await store.load() }
         }
         .confirmationDialog("Désinstaller \(Format.count(store.selectedApps.count, "application", "applications")) ?", isPresented: $confirming) {
@@ -63,12 +63,12 @@ struct UninstallView: View {
     }
 
     /// Sans accès complet au disque, Mole ne peut pas écarter l'existence d'un autre exemplaire
-    /// d'une app et se limite alors à son bundle, sans les fichiers annexes.
-    private var volumesNotice: some View {
+    /// d'une app et se limite alors à son bundle. Le détail de l'app dit ce qui reste ; ici, le remède.
+    private var accessNotice: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Suppression limitée au bundle des apps", systemImage: "lock.shield")
+            Label("Donne l'accès complet au disque pour supprimer aussi les réglages et les caches", systemImage: "lock.shield")
                 .font(.callout.weight(.medium))
-            Text("Pour supprimer aussi les caches, préférences et journaux d'une app, Mole doit pouvoir lister tous les volumes montés afin d'écarter l'existence d'un autre exemplaire. Ces volumes lui sont refusés : \(blockedVolumes.joined(separator: ", ")).")
+            Text("Sans cet accès, Mole ne peut pas vérifier qu'il n'existe pas une autre copie de l'app. Par prudence, il laisse alors ses fichiers en place.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -111,10 +111,16 @@ private struct AppRow: View {
     let onToggleDetail: () -> Void
     let onReloadPlan: () -> Void
 
+    private var isRefused: Bool {
+        if case .refused = planState { return true }
+        return false
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Toggle("Sélectionner \(app.name)", isOn: $isSelected).labelsHidden()
+                    .disabled(isRefused)
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
                     .resizable()
                     .frame(width: 30, height: 30)
@@ -131,7 +137,7 @@ private struct AppRow: View {
                 }
                 Spacer()
                 if case .ready(let plan) = planState {
-                    Text(Format.count(plan.entries.count, "élément", "éléments"))
+                    Text(Format.count(plan.removed.count, "élément", "éléments"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -150,7 +156,7 @@ private struct AppRow: View {
                 .accessibilityLabel(isExpanded ? "Masquer le détail de \(app.name)" : "Voir ce qui sera supprimé avec \(app.name)")
             }
             .contentShape(Rectangle())
-            .onTapGesture { isSelected.toggle() }
+            .onTapGesture { if isRefused { onToggleDetail() } else { isSelected.toggle() } }
 
             if isExpanded { detail.padding(.leading, 42) }
         }
@@ -169,15 +175,14 @@ private struct AppRow: View {
                 Text("Analyse du plan de suppression…").font(.callout).foregroundStyle(.secondary)
             }
             .padding(.bottom, 4)
+        case .some(.refused(let reason)):
+            problem(reason) { Button("Afficher dans le Finder") { revealInFinder(app.path) } }
         case .some(.failed(let message)):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.callout)
-                .statusLabel(.orange)
-                .padding(.bottom, 4)
+            problem(message) { Button("Réessayer", action: onReloadPlan) }
         case .some(.ready(let plan)):
             VStack(alignment: .leading, spacing: 7) {
-                if plan.narrowed {
-                    Label("Mole se limite au bundle de l'app : il n'a pas pu écarter l'existence d'un autre exemplaire installé ailleurs.",
+                if let narrowing = plan.narrowing {
+                    Label("Seule l'app sera supprimée, pas ses réglages ni ses caches. \(narrowing.explanation)",
                           systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .statusLabel(.orange)
@@ -192,34 +197,27 @@ private struct AppRow: View {
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                         Spacer()
-                        Text(Format.bytes(group.entries.map(\.bytes).reduce(0, +)))
+                        Text(sizeLabel(group.entries.map(\.bytes).reduce(0, +)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
-                    ForEach(group.entries) { entry in
-                        HStack(spacing: 6) {
-                            Text(shorten(entry.path))
-                                .font(.system(.caption, design: .monospaced))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            if entry.kind == .system { tag("admin", .orange) }
-                            if entry.kind == .reviewOnly { tag("à vérifier", .secondary) }
-                            Spacer()
-                            Text(entry.bytes > 0 ? Format.bytes(entry.bytes) : MoleText.units(entry.sizeText))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        .padding(.leading, 20)
-                        .help(entry.path)
-                        .contextMenu {
-                            Button("Afficher dans le Finder") { revealInFinder(entry.path) }
-                        }
+                    ForEach(group.entries) { entryRow($0) }
+                }
+                if !plan.leftInPlace.isEmpty {
+                    HStack {
+                        Label("Laissé en place", systemImage: "hand.raised")
+                            .font(.callout.weight(.medium))
+                        Text("\(plan.leftInPlace.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
                     }
+                    .help("Mole signale ces fichiers mais ne les supprime pas.")
+                    ForEach(plan.leftInPlace) { entryRow($0) }
                 }
                 HStack {
-                    Text("Total : \(Format.bytes(plan.totalBytes))").font(.caption).monospacedDigit()
+                    Text("Total à supprimer : \(Format.bytes(plan.totalBytes))").font(.caption).monospacedDigit()
                     Spacer()
                     Button("Réanalyser", action: onReloadPlan).font(.caption).buttonStyle(.link)
                 }
@@ -229,6 +227,42 @@ private struct AppRow: View {
             }
             .padding(.bottom, 6)
         }
+    }
+
+    private func entryRow(_ entry: RemovalPlan.Entry) -> some View {
+        HStack(spacing: 6) {
+            Text(shorten(entry.path))
+                .font(.system(.caption, design: .monospaced))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if entry.kind == .system { tag("admin", .orange) }
+            if entry.kind == .reviewOnly { tag("à vérifier", .secondary) }
+            if entry.isPersonal { tag("données personnelles", .secondary) }
+            Spacer()
+            Text(sizeLabel(entry.bytes))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .padding(.leading, 20)
+        .help(entry.path)
+        .contextMenu {
+            Button("Afficher dans le Finder") { revealInFinder(entry.path) }
+        }
+    }
+
+    /// Mole ne mesure pas tout : un tiret vaut mieux que « 0 octet », qui se lit comme un dossier vide.
+    private func sizeLabel(_ bytes: Int64) -> String { bytes > 0 ? Format.bytes(bytes) : "–" }
+
+    private func problem(_ message: String, @ViewBuilder action: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .font(.callout)
+                .statusLabel(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            action().controlSize(.small)
+        }
+        .padding(.bottom, 4)
     }
 
     private func tag(_ text: String, _ color: Color) -> some View {

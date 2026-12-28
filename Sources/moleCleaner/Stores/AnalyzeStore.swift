@@ -22,6 +22,8 @@ struct AnalyzeResult: Decodable {
         var id: String { path }
         var isDirectory: Bool { is_dir ?? false }
         var isInsight: Bool { insight ?? false }
+        /// Disque monté autre que celui de démarrage : Mole l'ajoute à la vue d'ensemble du Mac.
+        var isOtherDisk: Bool { path.hasPrefix("/Volumes/") }
     }
 
     struct LargeFile: Decodable, Identifiable, Hashable {
@@ -34,7 +36,7 @@ struct AnalyzeResult: Decodable {
     var isPartial: Bool { scan_status == "partial" }
 }
 
-/// Capacité du volume de démarrage, telle que l'affiche le Finder (l'espace purgeable compte comme libre).
+/// Capacité d'un volume, telle que l'affiche le Finder (l'espace purgeable compte comme libre).
 struct VolumeCapacity {
     let total: Int64
     let available: Int64
@@ -45,7 +47,9 @@ struct VolumeCapacity {
                                          .volumeAvailableCapacityKey]
         guard let values = try? URL(fileURLWithPath: path).resourceValues(forKeys: keys),
               let total = values.volumeTotalCapacity else { return nil }
-        let available = values.volumeAvailableCapacityForImportantUsage ?? Int64(values.volumeAvailableCapacity ?? 0)
+        // Les disques externes renvoient souvent 0 pour la première valeur, faute d'espace purgeable.
+        let withPurgeable = values.volumeAvailableCapacityForImportantUsage ?? 0
+        let available = withPurgeable > 0 ? withPurgeable : Int64(values.volumeAvailableCapacity ?? 0)
         return VolumeCapacity(total: Int64(total), available: available)
     }
 }
@@ -62,6 +66,8 @@ final class AnalyzeStore {
     private(set) var loading: Set<String> = []
     private(set) var errors: [String: String] = [:]
     private(set) var capacity: VolumeCapacity?
+    /// Capacité des autres disques montés, par chemin (`/Volumes/…`).
+    private(set) var volumes: [String: VolumeCapacity] = [:]
     /// Dates de modification lues dans le système de fichiers : Mole ne les fournit pas.
     private(set) var modified: [String: Date] = [:]
 
@@ -156,6 +162,10 @@ final class AnalyzeStore {
             let detail = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
             errors[key] = "mo analyze n'a pas renvoyé de résultat lisible" + (detail.isEmpty ? "." : " : \(detail.prefix(300))")
             return
+        }
+        if target == nil {
+            volumes = Dictionary(uniqueKeysWithValues: Set(decoded.entries.filter(\.isOtherDisk).map(\.path))
+                .compactMap { path in VolumeCapacity.read(path: path).map { (path, $0) } })
         }
         results[key] = decoded
         await readModificationDates(decoded)
