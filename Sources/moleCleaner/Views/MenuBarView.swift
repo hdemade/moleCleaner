@@ -15,7 +15,7 @@ struct MenuBarView: View {
                 .frame(width: 42, height: 42)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("moleCleaner").font(.headline)
-                    Text(snap?.health_score_msg.map { "Santé : \(MoleText.localize($0))" } ?? "Connexion à Mole…")
+                    Text(snap?.health_score_msg.map(Self.healthText) ?? "Connexion à Mole…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -90,6 +90,13 @@ struct MenuBarView: View {
         }
         .padding(14)
         .frame(width: 300)
+    }
+
+    /// « Good: High Memory » → « Santé : Bon (mémoire élevée) », sans double « : ».
+    private static func healthText(_ message: String) -> String {
+        let parts = MoleText.localize(message).components(separatedBy: " : ")
+        guard parts.count > 1 else { return "Santé : \(parts[0])" }
+        return "Santé : \(parts[0]) (\(parts.dropFirst().joined(separator: ", ")))"
     }
 
     private func open(_ page: Page?) {

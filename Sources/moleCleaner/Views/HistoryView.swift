@@ -32,7 +32,9 @@ struct HistoryView: View {
                     TableColumn("Commande") { session in
                         Label(commandTitle(session.command), systemImage: commandSymbol(session.command))
                     }
+                    .width(min: 175, ideal: 190)
                     TableColumn("Date") { session in Text(dateText(session.started_at)) }
+                        .width(min: 145, ideal: 150)
                     TableColumn("Durée") { session in Text(duration(session)).monospacedDigit() }
                         .width(70)
                     TableColumn("Éléments") { session in Text("\(session.items ?? 0)").monospacedDigit() }
@@ -56,24 +58,38 @@ struct HistoryView: View {
         .task { await store.load() }
     }
 
+    /// Mole ajoute ce suffixe aux sessions d'aperçu, qui ne suppriment rien.
+    private static let previewSuffix = "-dry-run"
+
+    private static func base(_ command: String) -> String {
+        command.hasSuffix(previewSuffix) ? String(command.dropLast(previewSuffix.count)) : command
+    }
+
     private func commandTitle(_ command: String) -> String {
+        let title = baseTitle(Self.base(command))
+        return command.hasSuffix(Self.previewSuffix) ? "\(title) (aperçu)" : title
+    }
+
+    private func baseTitle(_ command: String) -> String {
         switch command {
         case "clean": "Nettoyage"
         case "optimize": "Optimisation"
         case "uninstall": "Désinstallation"
         case "purge": "Projets"
         case "installer": "Installeurs"
+        case "update": "Mise à jour de Mole"
         default: command
         }
     }
 
     private func commandSymbol(_ command: String) -> String {
-        switch command {
+        switch Self.base(command) {
         case "clean": Page.clean.symbol
         case "optimize": Page.optimize.symbol
         case "uninstall": Page.uninstall.symbol
         case "purge": Page.purge.symbol
         case "installer": Page.installers.symbol
+        case "update": "arrow.down.circle"
         default: "terminal"
         }
     }
