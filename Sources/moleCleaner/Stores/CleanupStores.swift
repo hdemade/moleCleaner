@@ -204,6 +204,8 @@ final class DiskItemStore {
 
     let kind: Kind
     private(set) var phase: Phase = .idle
+    /// La dernière analyse a échoué : une liste vide ne veut alors pas dire qu'il n'y a rien.
+    private(set) var scanFailed = false
     private(set) var items: [DiskItem] = []
     var selection: Set<String> = []
     private(set) var report: TrashReport?

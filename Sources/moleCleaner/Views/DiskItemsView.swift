@@ -5,6 +5,8 @@ struct DiskItemsView: View {
     @Bindable var store: DiskItemStore
     @Environment(AppModel.self) private var model
     @LocalState private var confirming = false
+    /// Lignes en surbrillance, déplacées avec les flèches. Espace les coche ou les décoche.
+    @LocalState private var highlighted: Set<DiskItem.ID> = []
     @LocalState private var sortOrder = [KeyPathComparator(\DiskItem.bytes, order: .reverse)]
 
     private var title: String { store.kind == .purge ? "Projets" : "Installeurs" }
@@ -29,7 +31,16 @@ struct DiskItemsView: View {
             case .scanning where store.items.isEmpty:
                 ProgressView("Analyse par Mole…").frame(maxWidth: .infinity, maxHeight: .infinity)
             default:
-                if store.items.isEmpty {
+                if store.items.isEmpty && store.scanFailed {
+                    ContentUnavailableView {
+                        Label("L'analyse n'a pas abouti", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text("Rien n'a été supprimé.")
+                    } actions: {
+                        Button("Réessayer") { Task { await store.scan() } }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if store.items.isEmpty {
                     ContentUnavailableView("Rien à supprimer", systemImage: "checkmark.circle",
                                            description: Text(store.kind == .purge ? "Aucun artefact de projet ancien trouvé." : "Aucun fichier d'installation trouvé."))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -59,7 +70,7 @@ struct DiskItemsView: View {
     }
 
     private var table: some View {
-        Table(of: DiskItem.self, sortOrder: $sortOrder) {
+        Table(of: DiskItem.self, selection: $highlighted, sortOrder: $sortOrder) {
             TableColumn("") { item in
                 Toggle(item.name, isOn: Binding(
                     get: { store.selection.contains(item.path) },
@@ -76,7 +87,7 @@ struct DiskItemsView: View {
                     }
                 }
             }
-            .width(min: 150, ideal: 280)
+            .width(min: 150, ideal: 230)
             TableColumn(store.kind == .purge ? "Projet" : "Source", value: \.source) { item in
                 cell(item) { Text(store.kind == .purge ? item.source : MoleText.localize(item.source)) }
             }
@@ -90,7 +101,7 @@ struct DiskItemsView: View {
                         .help(item.path)
                 }
             }
-            .width(min: 130, ideal: 260)
+            .width(min: 120, ideal: 210)
             TableColumn("Taille", value: \.bytes) { item in
                 cell(item) { Text(MoleText.units(item.sizeText)).monospacedDigit() }
             }
@@ -110,6 +121,22 @@ struct DiskItemsView: View {
                 }
             }
         }
+        .onKeyPress(.space) {
+            guard !highlighted.isEmpty else { return .ignored }
+            toggleHighlighted()
+            return .handled
+        }
+    }
+
+    /// Coche toutes les lignes en surbrillance, ou les décoche si elles le sont déjà toutes.
+    private func toggleHighlighted() {
+        guard store.phase == .ready else { return }
+        let paths = highlighted.intersection(store.items.map(\.path))
+        if paths.isSubset(of: store.selection) {
+            store.selection.subtract(paths)
+        } else {
+            store.selection.formUnion(paths)
+        }
     }
 
     /// Cliquer n'importe où sur une ligne la coche, comme dans Doublons et Désinstallation.
@@ -117,7 +144,10 @@ struct DiskItemsView: View {
         content()
             .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture { toggle(item) }
+            .onTapGesture {
+                highlighted = [item.id]
+                toggle(item)
+            }
     }
 
     private func toggle(_ item: DiskItem) {

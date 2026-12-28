@@ -13,7 +13,9 @@ struct OptimizeView: View {
                         symbol: "wrench.and.screwdriver",
                         runningTitle: "Optimisation en cours…",
                         doneTitle: "Optimisation terminée",
-                        hint: "Mole exécute ses tâches de maintenance ; certains services redémarrent.") { store.dismissSession() }
+                        interruptedTitle: "Optimisation interrompue",
+                        hint: "Mole exécute ses tâches de maintenance ; certains services redémarrent.",
+                        interruptedHint: "Les tâches déjà faites sont conservées. Les autres n'ont pas été lancées.") { store.dismissSession() }
             } else {
                 PageIntro(text: "Tâches de maintenance bornées : DNS, Spotlight, caches Finder et QuickLook, LaunchServices, bases de données, agents de lancement…")
                 if let error = store.lastError { ErrorBanner(message: error) }

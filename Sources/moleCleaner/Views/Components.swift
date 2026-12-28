@@ -284,9 +284,15 @@ struct RunLogView: View {
             switch session.state {
             case .running:
                 ProgressView().controlSize(.small)
-                Text("\(session.title) en cours…").font(.headline)
+                Text(session.wasInterrupted ? "Interruption en cours…" : "\(session.title) en cours…").font(.headline)
                 Spacer()
                 Button("Interrompre", role: .destructive) { session.cancel() }
+                    .disabled(session.wasInterrupted)
+            case .finished where session.wasInterrupted:
+                Image(systemName: "stop.circle.fill").foregroundStyle(.orange)
+                Text("\(session.title) : interrompu avant la fin").font(.headline)
+                Spacer()
+                if let onClose { Button("Fermer", action: onClose) }
             case .finished(let code):
                 Image(systemName: code == 0 ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .foregroundStyle(code == 0 ? .green : .orange)
@@ -335,7 +341,10 @@ struct RunHero: View {
     let symbol: String
     let runningTitle: String
     let doneTitle: String
+    let interruptedTitle: String
     let hint: String
+    /// Ce qu'il advient de ce qui était déjà fait quand on interrompt la tâche.
+    let interruptedHint: String
     var onClose: (() -> Void)?
 
     @LocalState private var showLog = false
@@ -344,8 +353,11 @@ struct RunHero: View {
 
     private var running: Bool { session.isRunning }
 
+    private var interrupted: Bool { !running && session.wasInterrupted }
+
     private var failed: Bool {
-        switch session.state {
+        if interrupted { return true }
+        return switch session.state {
         case .running: false
         case .finished(let code): code != 0
         case .failed: true
@@ -375,8 +387,9 @@ struct RunHero: View {
             HStack(spacing: 14) {
                 if running {
                     Button("Interrompre", role: .destructive) { session.cancel() }
+                        .disabled(session.wasInterrupted)
                 } else if let onClose {
-                    Button("Terminé", action: onClose)
+                    Button(interrupted ? "Fermer" : "Terminé", action: onClose)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -396,7 +409,8 @@ struct RunHero: View {
     }
 
     private var heading: String {
-        if running { return runningTitle }
+        if running { return session.wasInterrupted ? "Interruption en cours…" : runningTitle }
+        if interrupted { return interruptedTitle }
         if case .failed = session.state { return "Échec" }
         return failed ? "\(doneTitle) avec des avertissements" : doneTitle
     }
@@ -404,6 +418,7 @@ struct RunHero: View {
     /// Pendant l'exécution : l'étape en cours, lue sur la dernière ligne utile du journal.
     private var caption: String {
         if running { return currentStep.map { MoleText.localize($0) } ?? hint }
+        if interrupted { return interruptedHint }
         if case .failed(let message) = session.state { return message }
         return session.summary == nil ? hint : ""
     }
@@ -432,6 +447,7 @@ struct RunHero: View {
 
     private var glyph: String {
         if running { return symbol }
+        if interrupted { return "stop.fill" }
         return failed ? "exclamationmark.triangle.fill" : "checkmark"
     }
 }

@@ -29,7 +29,9 @@ struct CleanView: View {
                             symbol: "sparkles",
                             runningTitle: "Nettoyage en cours…",
                             doneTitle: "Nettoyage terminé",
-                            hint: "Mole supprime les caches, journaux et fichiers temporaires de l'aperçu.") { store.reset() }
+                            interruptedTitle: "Nettoyage interrompu",
+                            hint: "Mole supprime les caches, journaux et fichiers temporaires de l'aperçu.",
+                            interruptedHint: "Ce qui était déjà supprimé ne peut pas être récupéré. Le reste n'a pas été touché.") { store.reset() }
                 }
             }
         }

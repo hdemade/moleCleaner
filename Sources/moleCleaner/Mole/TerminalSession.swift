@@ -35,6 +35,8 @@ final class TerminalSession: Identifiable {
     private(set) var rawLines: [String] = []
     private(set) var state: State = .running
     var passwordRequest: PasswordRequest?
+    /// Vrai si la tâche a été arrêtée depuis l'app : son code de sortie n'est alors pas une anomalie.
+    private(set) var wasInterrupted = false
 
     private var process: StreamingProcess?
     private let responders: [Responder]
@@ -99,6 +101,7 @@ final class TerminalSession: Identifiable {
 
     func cancel() {
         guard isRunning else { return }
+        wasInterrupted = true
         process?.write("\u{03}")
         let proc = process
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { proc?.terminate() }

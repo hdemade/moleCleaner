@@ -13,7 +13,9 @@ struct UninstallView: View {
                         symbol: "trash",
                         runningTitle: "Désinstallation en cours…",
                         doneTitle: "Désinstallation terminée",
-                        hint: "Les apps et leurs fichiers associés partent à la Corbeille.") { store.dismissSession() }
+                        interruptedTitle: "Désinstallation interrompue",
+                        hint: "Les apps et leurs fichiers associés partent à la Corbeille.",
+                        interruptedHint: "Ce qui était déjà déplacé se trouve dans la Corbeille. Le reste n'a pas été touché.") { store.dismissSession() }
             } else {
                 PageIntro(text: "Désinstalle des apps avec leurs préférences, caches, agents de lancement et fichiers cachés. Cocher une app affiche exactement ce que Mole supprimerait. Tout part à la Corbeille.")
                 if let error = store.lastError { ErrorBanner(message: error) }

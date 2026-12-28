@@ -189,6 +189,11 @@ final class AppModel {
         }
     }
 
+    /// Demande l'arrêt de la tâche Mole en cours, comme le bouton « Interrompre ».
+    func interruptRunningTask() {
+        for session in [clean.session, optimize.session, uninstall.session, update.session] { session?.cancel() }
+    }
+
     private func loadVersion() async {
         guard let moPath else { return }
         let result = await ProcessRunner.run(moPath, ["--version"])
