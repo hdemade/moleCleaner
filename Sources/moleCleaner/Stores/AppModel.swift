@@ -194,6 +194,21 @@ final class AppModel {
         for session in [clean.session, optimize.session, uninstall.session, update.session] { session?.cancel() }
     }
 
+    /// macOS ferme les feuilles ouvertes dès qu'on demande à quitter. Si la tâche continue finalement,
+    /// on rouvre celles dont elle a besoin : le suivi de la mise à jour de Mole et le mot de passe.
+    func restoreTaskSheets() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if update.isUpdating, !update.showSheet {
+                update.showSheet = true
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            for session in [clean.session, optimize.session, uninstall.session, update.session] {
+                session?.restorePasswordRequest()
+            }
+        }
+    }
+
     private func loadVersion() async {
         guard let moPath else { return }
         let result = await ProcessRunner.run(moPath, ["--version"])

@@ -44,6 +44,8 @@ final class TerminalSession: Identifiable {
     /// Invite en attente de notre réponse automatique, jusqu'à ce que Mole passe à la ligne.
     private var pendingPrompt: String?
     private var declined = false
+    /// Mole attend un mot de passe, que la feuille qui le demande soit encore affichée ou non.
+    private var awaitingPassword = false
     private var sawSorry = false
     private var nextLineID = 0
     var onFinish: ((Int32) -> Void)?
@@ -91,14 +93,22 @@ final class TerminalSession: Identifiable {
 
     func submitPassword(_ password: String) {
         process?.write(password + "\n")
+        awaitingPassword = false
         passwordRequest = nil
         sawSorry = false
     }
 
     func declinePassword() {
         declined = true
+        awaitingPassword = false
         passwordRequest = nil
         process?.write("\n")
+    }
+
+    /// Affiche de nouveau la demande si sa feuille a été fermée sans réponse : sinon la tâche attendrait sans fin.
+    func restorePasswordRequest() {
+        guard isRunning, awaitingPassword, passwordRequest == nil else { return }
+        passwordRequest = PasswordRequest(retry: sawSorry)
     }
 
     func cancel() {
@@ -132,6 +142,7 @@ final class TerminalSession: Identifiable {
             if declined {
                 process?.write("\n")
             } else {
+                awaitingPassword = true
                 passwordRequest = PasswordRequest(retry: sawSorry)
             }
             return
@@ -174,6 +185,7 @@ final class TerminalSession: Identifiable {
     }
 
     private func finish(_ status: Int32) {
+        awaitingPassword = false
         passwordRequest = nil
         if case .running = state { state = .finished(status) }
         onFinish?(status)

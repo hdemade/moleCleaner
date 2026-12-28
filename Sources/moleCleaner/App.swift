@@ -96,7 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "Continuer la tâche")
             alert.addButton(withTitle: "Interrompre et quitter").hasDestructiveAction = true
             sender.activate(ignoringOtherApps: true)
-            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            guard alert.runModal() == .alertSecondButtonReturn else {
+                model.restoreTaskSheets()
+                return .terminateCancel
+            }
             guard model.lock.active != nil else { return .terminateNow }
             model.interruptRunningTask()
             quitWhenIdle(before: Date().addingTimeInterval(6))
