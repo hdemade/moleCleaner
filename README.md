@@ -63,7 +63,7 @@ une confirmation (clic droit → Ouvrir).
 | Page | Commande Mole | Fonctionnement |
 |------|---------------|----------------|
 | État du système | `mo status --watch` | Flux JSON continu : santé, CPU, mémoire, disque, réseau, batterie, processus. Également affiché dans la barre de menus. |
-| Nettoyage | `mo clean --dry-run` puis `mo clean` | Aperçu par catégorie et par chemin, puis nettoyage complet. Option pour les caches système (mot de passe admin). Clic droit sur un chemin pour le protéger (`~/.config/mole/whitelist`). |
+| Nettoyage | `mo clean --dry-run` puis `mo clean` | Aperçu par catégorie et par chemin, puis nettoyage complet. Option pour les caches système (mot de passe admin). Bouton « Protéger » sur chaque chemin (`~/.config/mole/whitelist`) ; à la création de cette liste, l'app y recopie les protections par défaut de Mole, que la liste remplacerait sinon. |
 | Projets | `mo purge --dry-run` | Mole détecte les artefacts de build, tu coches, et l'app les met à la Corbeille. |
 | Installeurs | détection de `mo installer` | Même principe pour les .dmg, .pkg, etc. |
 | Analyse (Disques) | `mo analyze --json [dossier]` | Anneau de répartition du disque (Swift Charts) et liste triable par nom, taille ou date. La vue d'ensemble est affinée par une analyse détaillée de chaque emplacement ; clic sur un dossier pour l'explorer, gros fichiers et emplacements « à surveiller ». |
@@ -139,7 +139,6 @@ moleCleaner, puis mise à jour de Mole.
   (API interne) pour récupérer les chemins sans lancer son menu interactif.
 - Les mises à la Corbeille faites depuis Projets et Installeurs n'apparaissent pas
   dans `mo history`.
-- L'analyse visuelle du disque (`mo analyze`) n'est pas encore intégrée.
 
 ## Licence
 
