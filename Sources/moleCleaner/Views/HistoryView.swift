@@ -32,7 +32,9 @@ struct HistoryView: View {
                     TableColumn("Commande") { session in
                         Label(commandTitle(session.command), systemImage: commandSymbol(session.command))
                     }
+                    .width(min: 175, ideal: 190)
                     TableColumn("Date") { session in Text(dateText(session.started_at)) }
+                        .width(min: 145, ideal: 150)
                     TableColumn("Durée") { session in Text(duration(session)).monospacedDigit() }
                         .width(70)
                     TableColumn("Éléments") { session in Text("\(session.items ?? 0)").monospacedDigit() }
