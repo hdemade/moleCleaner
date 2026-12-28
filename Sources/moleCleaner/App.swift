@@ -69,6 +69,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// L'app reste active dans la barre de menus quand la fenêtre est fermée.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Une feuille ouverte (annonce de mise à jour, confirmation…) fait ignorer « Quitter » à macOS,
+        // sans aucun message. Fermer l'une d'elles ne perd rien, et une tâche en cours a sa propre alerte.
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main
+        ) { _ in
+            // La feuille n'est rattachée à sa fenêtre qu'une fois la notification passée.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    for sheet in NSApp.windows.flatMap(\.sheets) { sheet.preventsApplicationTerminationWhenModal = false }
+                }
+            }
+        }
+    }
+
     /// Quitter pendant une tâche l'interromprait en silence : on demande d'abord.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
