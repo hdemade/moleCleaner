@@ -101,7 +101,8 @@ struct OptimizeView: View {
         if !plan.settled.isEmpty {
             DisclosureGroup("Déjà en ordre ou ignoré (\(plan.settled.count))") {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(plan.settled) { taskRow($0) }
+                    // Rien ne sera fait ici : on décrit l'état, pas une action à venir.
+                    ForEach(plan.settled) { taskRow($0, mode: .done) }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 8)
@@ -116,10 +117,10 @@ struct OptimizeView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func taskRow(_ section: OutputSection) -> some View {
+    private func taskRow(_ section: OutputSection, mode: MoleText.Mode = .preview) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(MoleText.localize(section.title)).font(.callout.weight(.medium))
-            ForEach(section.entries) { LogLineRow(line: $0, mode: .preview) }
+            ForEach(section.entries) { LogLineRow(line: $0, mode: mode) }
         }
     }
 }

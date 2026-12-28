@@ -106,8 +106,11 @@ struct StatusView: View {
             HStack {
                 if let purgeable = snap.rootDisk?.purgeable, purgeable > 0 { stat("Purgeable", Format.bytes(purgeable)) }
                 stat("Corbeille", Format.bytes(snap.trash_size ?? 0))
-                if let io = snap.disk_io {
-                    stat("E/S", "↓\(Format.rate(io.read_rate ?? 0)) ↑\(Format.rate(io.write_rate ?? 0))")
+            }
+            if let io = snap.disk_io {
+                HStack {
+                    stat("Lecture", Format.rate(io.read_rate ?? 0))
+                    stat("Écriture", Format.rate(io.write_rate ?? 0))
                 }
             }
         }
@@ -155,11 +158,11 @@ struct StatusView: View {
 
     private func processesCard(_ snap: StatusSnapshot) -> some View {
         Card(title: "Processus les plus actifs", symbol: "list.number") {
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                 ForEach(snap.top_processes ?? []) { proc in
                     GridRow {
                         Text(proc.name ?? "?").lineLimit(1).truncationMode(.middle)
-                        Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         HStack(spacing: 5) {
                             // La couleur ne signale que les processus gourmands, à côté du texte.
                             if (proc.cpu ?? 0) >= 60 {

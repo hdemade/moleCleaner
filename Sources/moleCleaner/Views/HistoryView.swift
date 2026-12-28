@@ -17,31 +17,33 @@ struct HistoryView: View {
             if let error = store.lastError { ErrorBanner(message: error) }
             if store.sessions.isEmpty && !store.loading {
                 ContentUnavailableView("Aucune session", systemImage: "clock", description: Text("Lance un nettoyage ou une optimisation pour remplir l'historique."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Table(store.sessions) {
                     TableColumn("Action") { session in
                         Label(commandTitle(session.command), systemImage: commandSymbol(session.command))
                             .foregroundStyle(isPreview(session) ? .secondary : .primary)
                     }
-                    .width(min: 175, ideal: 190)
+                    .width(min: 175, ideal: 185)
                     TableColumn("Date") { session in Text(dateText(session.started_at)) }
-                        .width(min: 145, ideal: 150)
+                        .width(min: 140, ideal: 145)
                     TableColumn("Espace libéré") { session in
-                        Text(isPreview(session) ? "—" : session.size.map(MoleText.units) ?? "—").monospacedDigit()
+                        Text(isPreview(session) ? "—" : sizeText(session) ?? "—").monospacedDigit()
                     }
-                    .width(min: 85, ideal: 95)
+                    .width(min: 85, ideal: 90)
                     TableColumn("Détail") { session in
-                        Text(detail(session)).foregroundStyle(.secondary).lineLimit(1).help(detail(session))
-                    }
-                    TableColumn("Échecs") { session in
-                        let failed = (session.actions?.failed ?? 0) + (session.failed_tasks ?? 0)
-                        if failed > 0 {
-                            Label("\(failed)", systemImage: "exclamationmark.triangle.fill").statusLabel(.orange).monospacedDigit()
-                        } else {
-                            Text("0").monospacedDigit().foregroundStyle(.secondary)
+                        // Les échecs, rares, passent en tête plutôt que dans une colonne presque toujours à 0.
+                        let failed = failures(session)
+                        HStack(spacing: 6) {
+                            if failed > 0 {
+                                Label(Format.count(failed, "échec", "échecs"), systemImage: "exclamationmark.triangle.fill")
+                                    .statusLabel(.orange)
+                            }
+                            Text(detail(session)).foregroundStyle(.secondary).lineLimit(1)
                         }
+                        .help(detail(session, withPreviewDuration: true))
                     }
-                    .width(60)
+                    .width(min: 130, ideal: 260)
                 }
             }
         }
@@ -79,11 +81,22 @@ struct HistoryView: View {
         session.command.hasSuffix(Self.previewSuffix)
     }
 
-    /// « 12 supprimés, 3 ignorés · 42 s », ou pour un aperçu « 1,32 Go récupérables, rien supprimé · 40 s ».
-    private func detail(_ session: HistoryResponse.Session) -> String {
+    private func failures(_ session: HistoryResponse.Session) -> Int {
+        (session.actions?.failed ?? 0) + (session.failed_tasks ?? 0)
+    }
+
+    /// Taille de la session, ou `nil` si elle est nulle ou inconnue.
+    private func sizeText(_ session: HistoryResponse.Session) -> String? {
+        guard let size = session.size, (MoleParse.bytes(in: size) ?? 0) > 0 else { return nil }
+        return MoleText.units(size)
+    }
+
+    /// « 12 supprimés, 3 ignorés · 42 s », ou pour un aperçu « 1,32 Go à libérer ». La durée d'un aperçu
+    /// n'apparaît que dans l'infobulle.
+    private func detail(_ session: HistoryResponse.Session, withPreviewDuration: Bool = false) -> String {
         var parts: [String] = []
         if isPreview(session) {
-            parts.append(session.size.map { "\(MoleText.units($0)) récupérables, rien supprimé" } ?? "Rien supprimé")
+            if let size = sizeText(session) { parts.append("\(size) à libérer") }
         } else if let actions = session.actions {
             let counts = [
                 (actions.removed ?? 0, "supprimé", "supprimés"),
@@ -94,10 +107,10 @@ struct HistoryView: View {
             if !shown.isEmpty { parts.append(shown.joined(separator: ", ")) }
         }
         if parts.isEmpty, let items = session.items, items > 0 {
-            parts.append(Format.count(items, "élément traité", "éléments traités"))
+            parts.append(Format.count(items, "élément", "éléments"))
         }
         let time = duration(session)
-        if time != "—" { parts.append(time) }
+        if time != "—", !isPreview(session) || withPreviewDuration { parts.append(time) }
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 

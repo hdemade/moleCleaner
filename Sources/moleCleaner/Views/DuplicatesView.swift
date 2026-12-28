@@ -24,12 +24,14 @@ struct DuplicatesView: View {
             case .idle:
                 ContentUnavailableView("Cherche des fichiers en double", systemImage: "doc.on.doc",
                                        description: Text("Choisis où chercher, puis lance la recherche. Sont ignorés : les fichiers iCloud non téléchargés, les fichiers cachés, le contenu des paquets (apps, photothèques) et les dossiers de dépendances (node_modules, Pods, DerivedData…)."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .scanning:
                 progressView(store.progress)
             case .ready, .trashing:
                 if store.groups.isEmpty {
                     ContentUnavailableView("Aucun doublon", systemImage: "checkmark.circle",
                                            description: Text("Aucun fichier identique de plus de \(minSizeLabel(store.minSize)) dans \(store.scannedLabel ?? "ce dossier")."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     results(store)
                     footer(store)
@@ -60,51 +62,74 @@ struct DuplicatesView: View {
     // MARK: - Choix de la recherche
 
     private func controls(_ store: DuplicatesStore) -> some View {
+        // Fenêtre étroite : les réglages passent sur une deuxième ligne au lieu de s'écraser.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                scopeControls(store)
+                Spacer(minLength: 8)
+                searchControls(store)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) { scopeControls(store) }
+                HStack(spacing: 10) {
+                    searchControls(store)
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private func isBusy(_ store: DuplicatesStore) -> Bool { store.phase == .scanning || store.phase == .trashing }
+
+    @ViewBuilder
+    private func scopeControls(_ store: DuplicatesStore) -> some View {
         @Bindable var store = store
-        let busy = store.phase == .scanning || store.phase == .trashing
-        return HStack(spacing: 10) {
-            Picker("Où chercher", selection: $store.scope) {
-                Text("Recherche globale").tag(DuplicatesStore.Scope.home)
-                Text("Dossier choisi").tag(DuplicatesStore.Scope.folder)
+        let busy = isBusy(store)
+        Picker("Où chercher", selection: $store.scope) {
+            Text("Recherche globale").tag(DuplicatesStore.Scope.home)
+            Text("Dossier choisi").tag(DuplicatesStore.Scope.folder)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .disabled(busy)
+
+        if store.scope == .home {
+            Label("Dossier personnel, hors Bibliothèque", systemImage: "house")
+                .lineLimit(1)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .help("La Bibliothèque contient les données internes des apps : y supprimer un doublon pourrait les casser.")
+        } else {
+            Button { store.pickFolder() } label: {
+                Label(store.folder.map { AnalyzeView.shortPath($0.path) } ?? "Choisir un dossier…", systemImage: "folder")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
             .disabled(busy)
+            .help(store.folder?.path ?? "Choisir le dossier à analyser")
+        }
+    }
 
-            if store.scope == .home {
-                Label("Dossier personnel, hors Bibliothèque", systemImage: "house")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .help("La Bibliothèque contient les données internes des apps : y supprimer un doublon pourrait les casser.")
+    @ViewBuilder
+    private func searchControls(_ store: DuplicatesStore) -> some View {
+        @Bindable var store = store
+        let busy = isBusy(store)
+        Picker("Taille minimale", selection: $store.minSize) {
+            ForEach(Self.minSizes, id: \.0) { Text("≥ \($0.1)").tag($0.0) }
+        }
+        .fixedSize()
+        .disabled(busy)
+        .help("Les petits fichiers sont ignorés : ils libèrent peu de place et sont souvent voulus en double.")
+
+        if store.phase == .scanning {
+            Button("Arrêter") { store.cancel() }
+        } else {
+            // Un seul bouton coloré à la fois : avec des résultats, c'est la mise à la Corbeille.
+            if store.groups.isEmpty {
+                searchButton(store).buttonStyle(.borderedProminent)
             } else {
-                Button { store.pickFolder() } label: {
-                    Label(store.folder.map { AnalyzeView.shortPath($0.path) } ?? "Choisir un dossier…", systemImage: "folder")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .disabled(busy)
-                .help(store.folder?.path ?? "Choisir le dossier à analyser")
-            }
-
-            Spacer(minLength: 8)
-
-            Picker("Taille minimale", selection: $store.minSize) {
-                ForEach(Self.minSizes, id: \.0) { Text("≥ \($0.1)").tag($0.0) }
-            }
-            .fixedSize()
-            .disabled(busy)
-            .help("Les petits fichiers sont ignorés : ils libèrent peu de place et sont souvent voulus en double.")
-
-            if store.phase == .scanning {
-                Button("Arrêter") { store.cancel() }
-            } else {
-                // Un seul bouton coloré à la fois : avec des résultats, c'est la mise à la Corbeille.
-                if store.groups.isEmpty {
-                    searchButton(store).buttonStyle(.borderedProminent)
-                } else {
-                    searchButton(store).buttonStyle(.bordered)
-                }
+                searchButton(store).buttonStyle(.bordered)
             }
         }
     }

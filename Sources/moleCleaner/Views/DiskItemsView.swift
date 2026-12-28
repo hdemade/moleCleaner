@@ -32,6 +32,7 @@ struct DiskItemsView: View {
                 if store.items.isEmpty {
                     ContentUnavailableView("Rien à supprimer", systemImage: "checkmark.circle",
                                            description: Text(store.kind == .purge ? "Aucun artefact de projet ancien trouvé." : "Aucun fichier d'installation trouvé."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     table
                     footer
@@ -71,14 +72,15 @@ struct DiskItemsView: View {
                 cell(item) {
                     HStack(spacing: 6) {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable().frame(width: 18, height: 18)
-                        Text(item.name).lineLimit(1)
+                        Text(item.name).lineLimit(1).truncationMode(.middle).help(item.name)
                     }
                 }
             }
+            .width(min: 150, ideal: 280)
             TableColumn(store.kind == .purge ? "Projet" : "Source", value: \.source) { item in
                 cell(item) { Text(store.kind == .purge ? item.source : MoleText.localize(item.source)) }
             }
-            .width(min: 90, ideal: 140)
+            .width(min: 90, ideal: 120, max: 180)
             TableColumn("Emplacement", value: \.path) { item in
                 cell(item) {
                     Text((item.path as NSString).deletingLastPathComponent.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
@@ -88,10 +90,11 @@ struct DiskItemsView: View {
                         .help(item.path)
                 }
             }
+            .width(min: 130, ideal: 260)
             TableColumn("Taille", value: \.bytes) { item in
                 cell(item) { Text(MoleText.units(item.sizeText)).monospacedDigit() }
             }
-            .width(min: 70, ideal: 90)
+            .width(min: 70, ideal: 80, max: 110)
             TableColumn("") { item in
                 Button { revealInFinder(item.path) } label: { Image(systemName: "folder") }
                     .buttonStyle(.borderless)
