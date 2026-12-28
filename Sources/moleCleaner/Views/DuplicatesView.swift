@@ -171,7 +171,7 @@ struct DuplicatesView: View {
 
     private func fileRow(_ file: DuplicateFile, isOldest: Bool, store: DuplicatesStore) -> some View {
         HStack(spacing: 8) {
-            Toggle("", isOn: Binding(
+            Toggle("\(file.name), \(AnalyzeView.shortPath((file.path as NSString).deletingLastPathComponent))", isOn: Binding(
                 get: { store.selection.contains(file.path) },
                 set: { on in
                     if on { store.selection.insert(file.path) } else { store.selection.remove(file.path) }
@@ -197,6 +197,7 @@ struct DuplicatesView: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
             Button { revealInFinder(file.path) } label: { Image(systemName: "magnifyingglass") }
+                .accessibilityLabel("Afficher \(file.name) dans le Finder")
                 .buttonStyle(.borderless)
                 .help("Afficher dans le Finder")
         }

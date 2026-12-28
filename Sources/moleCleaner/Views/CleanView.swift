@@ -13,6 +13,7 @@ struct CleanView: View {
                 if store.phase == .preview, store.preview != nil {
                     HStack {
                         Button { store.scan() } label: { Image(systemName: "arrow.clockwise") }
+                            .accessibilityLabel("Relancer l'analyse")
                             .help("Relancer l'analyse")
                         Button { confirming = true } label: { Label("Nettoyer…", systemImage: "sparkles") }
                             .buttonStyle(.borderedProminent)
@@ -129,7 +130,7 @@ private struct ScanHero: View {
             .frame(width: diameter + 80, height: diameter + 80)
 
             VStack(spacing: 6) {
-                Text(scanning ? (section.map { "Analyse : \($0)" } ?? "Démarrage de l'analyse…") : "Prêt à analyser ton Mac")
+                Text(scanning ? (section.map { "Analyse : \(MoleText.localize($0))" } ?? "Démarrage de l'analyse…") : "Prêt à analyser ton Mac")
                     .font(.title3.weight(.semibold))
                     .contentTransition(.opacity)
                     .animation(.easeInOut, value: section)
@@ -172,9 +173,9 @@ private struct PreviewList: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 24) {
-                    metric("Espace récupérable", preview.potentialText ?? "—", big: true)
+                    metric("Espace récupérable", preview.potentialText.map(MoleText.units) ?? "—", big: true)
                     if let count = preview.itemCount { metric("Éléments", "\(count)") }
-                    if let free = preview.freeSpace { metric("Espace libre actuel", free) }
+                    if let free = preview.freeSpace { metric("Espace libre actuel", MoleText.units(free)) }
                     Spacer()
                 }
                 if !preview.systemIncluded {
@@ -185,15 +186,15 @@ private struct PreviewList: View {
                 }
 
                 ForEach(active) { category in
-                    Card(title: category.title, symbol: "folder") {
+                    Card(title: MoleText.localize(category.title), symbol: "folder") {
                         ForEach(category.entries) { entry in
                             HStack(alignment: .firstTextBaseline) {
                                 if let symbol = entry.kind.symbol {
                                     Image(systemName: symbol).foregroundStyle(entry.kind.tint).font(.caption)
                                 }
-                                Text(entry.label)
+                                Text(MoleText.localizeLabel(entry.label))
                                 Spacer()
-                                Text(entry.detail).foregroundStyle(.secondary).monospacedDigit()
+                                Text(detail(entry)).foregroundStyle(.secondary).monospacedDigit()
                             }
                             .font(.callout)
                         }
@@ -201,7 +202,7 @@ private struct PreviewList: View {
                 }
 
                 if !empty.isEmpty {
-                    Label("Rien à nettoyer : " + empty.map(\.title).joined(separator: ", "), systemImage: "checkmark.circle")
+                    Label("Rien à nettoyer : " + empty.map { MoleText.localize($0.title) }.joined(separator: ", "), systemImage: "checkmark.circle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -212,12 +213,12 @@ private struct PreviewList: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         ForEach(groups) { group in
-                            DisclosureGroup("\(group.title) (\(group.paths.count))") {
+                            DisclosureGroup("\(MoleText.localize(group.title)) (\(group.paths.count))") {
                                 ForEach(group.paths) { entry in
                                     HStack {
                                         Text(entry.path).font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                                         Spacer()
-                                        Text(entry.size).font(.caption).foregroundStyle(.secondary)
+                                        Text(MoleText.localize(entry.size)).font(.caption).foregroundStyle(.secondary)
                                     }
                                     .contextMenu {
                                         Button("Afficher dans le Finder") { revealInFinder(MoleParse.expandTilde(entry.path)) }
@@ -230,6 +231,11 @@ private struct PreviewList: View {
                 }
             }
         }
+    }
+
+    /// « 4 dirs, 84.6MB+ · mo purge » : chaque partie est traduite séparément.
+    private func detail(_ entry: CleanEntry) -> String {
+        entry.detail.components(separatedBy: " · ").map { MoleText.localize($0) }.joined(separator: " · ")
     }
 
     private func metric(_ label: String, _ value: String, big: Bool = false) -> some View {
@@ -249,7 +255,7 @@ private struct ConfirmCleanSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Label("Lancer le nettoyage ?", systemImage: "sparkles").font(.headline)
-            Text("Mole va supprimer les éléments de l'aperçu\(preview?.potentialText.map { " (environ \($0))" } ?? ""). Ce sont des caches et journaux régénérables, mais la suppression est définitive : ils ne passent pas par la Corbeille.")
+            Text("Mole va supprimer les éléments de l'aperçu\(preview?.potentialText.map { " (environ \(MoleText.units($0)))" } ?? ""). Ce sont des caches et journaux régénérables, mais la suppression est définitive : ils ne passent pas par la Corbeille.")
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle(isOn: $includeSystem) {
@@ -262,12 +268,20 @@ private struct ConfirmCleanSheet: View {
             }
             HStack {
                 Spacer()
+                // Suppression définitive : Entrée annule, il faut cliquer sur « Nettoyer ».
                 Button("Annuler", role: .cancel, action: onCancel)
-                Button("Nettoyer", role: .destructive, action: onConfirm)
                     .keyboardShortcut(.defaultAction)
+                Button("Nettoyer", role: .destructive, action: onConfirm)
             }
         }
         .padding(20)
         .frame(width: 440)
+        // Un bouton ne porte qu'un raccourci : Échap passe par un bouton invisible.
+        .background {
+            Button("Annuler", action: onCancel)
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
     }
 }

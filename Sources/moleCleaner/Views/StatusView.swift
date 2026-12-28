@@ -40,10 +40,10 @@ struct StatusView: View {
             .frame(width: 88, height: 88)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(snap.health_score_msg ?? "—").font(.title2.weight(.semibold))
-                Text([hardware?.model, hardware?.cpu_model, hardware?.total_ram].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(snap.health_score_msg.map { MoleText.localize($0) } ?? "—").font(.title2.weight(.semibold))
+                Text([hardware?.model, hardware?.cpu_model, hardware?.total_ram.map(MoleText.units)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .foregroundStyle(.secondary)
-                Text([hardware?.os_version, snap.uptime.map { "allumé depuis \($0)" }, snap.procs.map { "\($0) processus" }]
+                Text([hardware?.os_version, snap.uptime.map { "allumé depuis \(MoleText.duration($0))" }, snap.procs.map { "\($0) processus" }]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.callout)
                     .foregroundStyle(.tertiary)
@@ -90,7 +90,7 @@ struct StatusView: View {
             HStack {
                 if let available = mem?.available { stat("Disponible", Format.memory(available)) }
                 if let swap = mem?.swap_used { stat("Swap", Format.memory(swap)) }
-                if let pressure = mem?.pressure, !pressure.isEmpty { stat("Pression", pressure) }
+                if let pressure = mem?.pressure, !pressure.isEmpty { stat("Pression", MoleText.localize(pressure)) }
             }
         }
     }
@@ -135,7 +135,7 @@ struct StatusView: View {
                      detail: Format.percent(battery.percent),
                      color: (battery.percent ?? 0) < 20 ? .red : .green)
             HStack {
-                if let health = battery.health { stat("État", health) }
+                if let health = battery.health { stat("État", MoleText.localize(health)) }
                 if let capacity = battery.capacity { stat("Capacité", Format.percent(capacity)) }
                 if let cycles = battery.cycle_count { stat("Cycles", "\(cycles)") }
             }

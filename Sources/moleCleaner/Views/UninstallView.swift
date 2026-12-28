@@ -112,13 +112,13 @@ private struct AppRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Toggle("", isOn: $isSelected).labelsHidden()
+                Toggle("Sélectionner \(app.name)", isOn: $isSelected).labelsHidden()
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
                     .resizable()
                     .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(app.name)
-                    Text(app.bundle_id).font(.caption).foregroundStyle(.secondary)
+                    Text(app.bundle_id == "unknown" ? "Identifiant inconnu" : app.bundle_id).font(.caption).foregroundStyle(.secondary)
                 }
                 if app.isHomebrew {
                     Text("Homebrew")
@@ -146,6 +146,7 @@ private struct AppRow: View {
                 }
                 .buttonStyle(.plain)
                 .help("Voir ce qui sera supprimé")
+                .accessibilityLabel(isExpanded ? "Masquer le détail de \(app.name)" : "Voir ce qui sera supprimé avec \(app.name)")
             }
             .contentShape(Rectangle())
             .onTapGesture { isSelected.toggle() }
@@ -204,7 +205,7 @@ private struct AppRow: View {
                             if entry.kind == .system { tag("admin", .orange) }
                             if entry.kind == .reviewOnly { tag("à vérifier", .secondary) }
                             Spacer()
-                            Text(entry.bytes > 0 ? Format.bytes(entry.bytes) : entry.sizeText)
+                            Text(entry.bytes > 0 ? Format.bytes(entry.bytes) : MoleText.units(entry.sizeText))
                                 .font(.caption)
                                 .foregroundStyle(.tertiary)
                                 .monospacedDigit()

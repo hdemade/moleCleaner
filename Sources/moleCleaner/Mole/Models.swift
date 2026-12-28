@@ -182,13 +182,13 @@ enum Format {
     private static let memoryFormatter = formatter(.memory)
 
     /// Tailles disque (base 1000, comme le Finder).
-    static func bytes(_ value: Int64) -> String { fileFormatter.string(fromByteCount: value) }
+    static func bytes(_ value: Int64) -> String { MoleText.units(fileFormatter.string(fromByteCount: value)) }
 
-    /// Quantités de mémoire (base 1024 : 16 Go de RAM s'affichent « 16 GB »).
-    static func memory(_ value: Int64) -> String { memoryFormatter.string(fromByteCount: value) }
+    /// Quantités de mémoire (base 1024 : 16 Go de RAM s'affichent « 16 Go »).
+    static func memory(_ value: Int64) -> String { MoleText.units(memoryFormatter.string(fromByteCount: value)) }
 
     static func rate(_ mbPerSecond: Double) -> String {
-        fileFormatter.string(fromByteCount: Int64(mbPerSecond * 1_048_576)) + "/s"
+        bytes(Int64(mbPerSecond * 1_048_576)) + "/s"
     }
 
     static func percent(_ value: Double?) -> String {

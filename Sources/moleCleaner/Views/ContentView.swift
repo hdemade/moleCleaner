@@ -82,6 +82,7 @@ struct ContentView: View {
                 .buttonStyle(.plain)
                 .hoverHighlight(cornerRadius: 6, expand: EdgeInsets())
                 .help("Réglages")
+                .accessibilityLabel("Réglages")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

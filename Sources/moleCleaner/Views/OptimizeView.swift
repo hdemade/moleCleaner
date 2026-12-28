@@ -68,16 +68,16 @@ struct OptimizeView: View {
     private func preview(_ store: OptimizeStore) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if let summary = store.previewSummary { SummaryBox(summary: summary) }
+                if let summary = store.previewSummary { SummaryBox(summary: summary, mode: .preview) }
                 if !store.diagnosis.isEmpty {
                     Card(title: "Diagnostic de performance", symbol: "stethoscope") {
-                        ForEach(store.diagnosis) { LogLineRow(line: $0) }
+                        ForEach(store.diagnosis) { LogLineRow(line: $0, mode: .preview) }
                     }
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12)], spacing: 12) {
                     ForEach(store.previewSections) { section in
-                        Card(title: section.title, symbol: "gearshape.2") {
-                            ForEach(section.entries) { LogLineRow(line: $0) }
+                        Card(title: MoleText.localize(section.title), symbol: "gearshape.2") {
+                            ForEach(section.entries) { LogLineRow(line: $0, mode: .preview) }
                         }
                     }
                 }

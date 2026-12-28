@@ -59,6 +59,8 @@ struct AnalyzeView: View {
     @Environment(AppModel.self) private var model
     @LocalState private var highlighted: String?
     @LocalState private var selectedAngle: Double?
+    /// Largeur de la liste : sous certains seuils, des colonnes disparaissent pour garder le nom lisible.
+    @LocalState private var listWidth: CGFloat = 600
     @AppStorage("analyzeSort") private var sort: AnalyzeSort = .size
     @AppStorage("analyzeSortAscending") private var ascending = false
 
@@ -67,6 +69,10 @@ struct AnalyzeView: View {
     private static let freeColor = Color.gray.opacity(0.18)
     /// Nombre de parts nommées dans le graphique d'un dossier ; le reste est regroupé.
     private static let maxSlices = 9
+
+    private var showsBar: Bool { listWidth >= 560 }
+    private var showsDate: Bool { listWidth >= 460 }
+    private var showsPercent: Bool { listWidth >= 400 }
 
     var body: some View {
         let store = model.analyze
@@ -116,9 +122,11 @@ struct AnalyzeView: View {
         HStack(spacing: 8) {
             Button { store.back() } label: { Image(systemName: "chevron.left") }
                 .disabled(store.backStack.isEmpty)
+                .accessibilityLabel("Revenir au niveau précédent")
                 .help("Revenir au niveau précédent")
             Button { store.open(nil) } label: { Image(systemName: "house") }
                 .disabled(store.isOverview)
+                .accessibilityLabel("Vue d'ensemble du Mac")
                 .help("Vue d'ensemble du Mac")
             Label(store.path.map(Self.shortPath) ?? "Vue d'ensemble du Mac",
                   systemImage: store.isOverview ? "internaldrive" : "folder")
@@ -145,6 +153,8 @@ struct AnalyzeView: View {
                 Image(systemName: ascending ? "arrow.up" : "arrow.down")
             }
             .help(ascending ? "Ordre croissant" : "Ordre décroissant")
+            .accessibilityLabel("Inverser l'ordre de tri")
+            .accessibilityValue(ascending ? "Croissant" : "Décroissant")
         }
         .buttonStyle(.borderless)
     }
@@ -204,6 +214,7 @@ struct AnalyzeView: View {
                     }
                     .padding(.trailing, 8)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
             }
         }
     }
@@ -284,42 +295,75 @@ struct AnalyzeView: View {
         }
     }
 
+    /// Une ligne qui s'ouvre est un vrai bouton : utilisable à la souris, au clavier et avec VoiceOver.
+    @ViewBuilder
     private func rowView(_ row: AnalyzeSlice, total: Int64, largest: Int64, store: AnalyzeStore) -> some View {
-        HStack(spacing: 10) {
+        let content = rowContent(row, total: total, largest: largest, store: store)
+        Group {
+            if row.canOpen, let path = row.path {
+                Button { store.open(path) } label: { content }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Ouvre le contenu du dossier")
+            } else {
+                content.accessibilityElement(children: .ignore)
+            }
+        }
+        .accessibilityLabel(row.name)
+        .accessibilityValue("\(Format.bytes(row.bytes)), \(percentText(row.bytes, of: total))")
+        .hoverHighlight(cornerRadius: 6, expand: EdgeInsets())
+        .contextMenu {
+            if let path = row.path {
+                if row.canOpen { Button("Analyser ce dossier") { store.open(path) } }
+                Button("Afficher dans le Finder") { revealInFinder(path) }
+            }
+        }
+    }
+
+    private func rowContent(_ row: AnalyzeSlice, total: Int64, largest: Int64, store: AnalyzeStore) -> some View {
+        let date = row.path.flatMap { store.modified[$0] }.map(Self.dateText)
+        // Colonne Date masquée alors qu'on trie par date : elle passe sous le nom.
+        let detail = !showsDate && sort == .date ? date ?? row.detail : row.detail
+        return HStack(spacing: 10) {
             Circle().fill(row.color).frame(width: 9, height: 9)
             icon(for: row)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).lineLimit(1).truncationMode(.middle)
-                if let detail = row.detail {
+                if let detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
             }
             .help(row.path ?? row.name)
             Spacer(minLength: 8)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.quaternary)
-                    Capsule().fill(row.color.gradient)
-                        .frame(width: max(geo.size.width * Double(row.bytes) / Double(largest), 2))
+            if showsBar {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.quaternary)
+                        Capsule().fill(row.color.gradient)
+                            .frame(width: max(geo.size.width * Double(row.bytes) / Double(largest), 2))
+                    }
                 }
+                .frame(width: 90, height: 5)
             }
-            .frame(width: 90, height: 5)
             if row.pending {
                 ProgressView().controlSize(.mini).help("Calcul de la taille exacte en cours")
             }
-            Text(row.path.flatMap { store.modified[$0] }.map(Self.dateText) ?? "")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 76, alignment: .trailing)
+            if showsDate {
+                Text(date ?? "")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 76, alignment: .trailing)
+            }
             Text(Format.bytes(row.bytes))
                 .monospacedDigit()
                 .foregroundStyle(row.pending ? .secondary : .primary)
                 .frame(width: 72, alignment: .trailing)
-            Text(percentText(row.bytes, of: total))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .frame(width: 44, alignment: .trailing)
+            if showsPercent {
+                Text(percentText(row.bytes, of: total))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .frame(width: 44, alignment: .trailing)
+            }
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.tertiary)
@@ -330,14 +374,6 @@ struct AnalyzeView: View {
         .padding(.leading, 6 + CGFloat(row.indent) * 22)
         .padding(.trailing, 6)
         .contentShape(Rectangle())
-        .hoverHighlight(cornerRadius: 6, expand: EdgeInsets())
-        .onTapGesture { if row.canOpen, let path = row.path { store.open(path) } }
-        .contextMenu {
-            if let path = row.path {
-                if row.canOpen { Button("Analyser ce dossier") { store.open(path) } }
-                Button("Afficher dans le Finder") { revealInFinder(path) }
-            }
-        }
     }
 
     @ViewBuilder
@@ -366,10 +402,16 @@ struct AnalyzeView: View {
                     }
                     .help(file.path)
                     Spacer(minLength: 8)
-                    Text(store.modified[file.path].map(Self.dateText) ?? "")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if showsDate {
+                        Text(store.modified[file.path].map(Self.dateText) ?? "")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Text(Format.bytes(file.size)).monospacedDigit().frame(width: 72, alignment: .trailing)
+                    Button { revealInFinder(file.path) } label: { Image(systemName: "folder") }
+                        .buttonStyle(.borderless)
+                        .help("Afficher dans le Finder")
+                        .accessibilityLabel("Afficher \(file.name) dans le Finder")
                 }
                 .font(.callout)
                 .padding(.vertical, 5)
