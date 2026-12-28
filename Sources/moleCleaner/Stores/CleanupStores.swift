@@ -231,14 +231,22 @@ final class DiskItemStore {
         phase = .scanning
         lastError = nil
         report = nil
+        scanFailed = false
         switch kind {
         case .purge:
             let result = await ProcessRunner.run(moPath, ["purge", "--dry-run"])
             let lines = result.output.components(separatedBy: .newlines).map(ANSI.cleanLine)
             items = MoleParse.purgeItems(from: lines).sorted { $0.bytes > $1.bytes }
+            // Mole sort en 0 même quand il n'y a rien : tout autre code est un échec, parfois partiel.
+            if result.status != 0 {
+                lastError = items.isEmpty
+                    ? "Mole n'a pas pu analyser tes projets."
+                    : "Mole n'a pas pu lire tous les dossiers : cette liste est peut-être incomplète."
+            }
         case .installers:
             items = await scanInstallers().sorted { $0.bytes > $1.bytes }
         }
+        scanFailed = lastError != nil && items.isEmpty
         selection = selection.filter { path in items.contains { $0.path == path } }
         phase = .ready
     }
@@ -251,7 +259,10 @@ final class DiskItemStore {
         }
         let script = """
         source "$1/bin/installer.sh" || exit 3
-        collect_installers >/dev/null 2>&1 || exit 0
+        code=0
+        collect_installers >/dev/null 2>&1 || code=$?
+        [ "$code" = 1 ] && exit 0
+        [ "$code" = 0 ] || exit "$code"
         for i in "${!INSTALLER_PATHS[@]}"; do
           printf '%s\\t%s\\t%s\\n' "${INSTALLER_PATHS[$i]}" "${INSTALLER_SIZES[$i]}" "${INSTALLER_SOURCES[$i]}"
         done
@@ -259,7 +270,13 @@ final class DiskItemStore {
         var env = MoleCLI.environment
         env["MOLE_TEST_MODE"] = "1" // empêche installer.sh de lancer son main interactif
         let result = await ProcessRunner.run("/bin/bash", ["-c", script, "moleCleaner", libexec], environment: env, includeStderr: false)
-        if result.status == 3 { lastError = "Impossible de charger le module installeurs de Mole." }
+        // `collect_installers` sort en 1 quand il ne trouve rien, en 4, 124 ou plus quand il échoue.
+        switch result.status {
+        case 0: break
+        case 3: lastError = "Impossible de charger la recherche d'installeurs de Mole."
+        case 124: lastError = "La recherche a pris trop de temps."
+        default: lastError = "Mole n'a pas pu lire tous les dossiers où il cherche des installeurs."
+        }
         return result.output.components(separatedBy: .newlines).compactMap { line in
             let fields = line.components(separatedBy: "\t")
             guard fields.count >= 3, fields[0].hasPrefix("/") else { return nil }
@@ -319,6 +336,8 @@ final class UninstallStore {
     enum PlanState {
         case loading
         case ready(RemovalPlan)
+        /// Mole refuse de désinstaller cette app, avec sa raison.
+        case refused(String)
         case failed(String)
     }
 
@@ -371,11 +390,19 @@ final class UninstallStore {
                                              environment: env)
         let lines = result.output.components(separatedBy: .newlines).map(ANSI.cleanLine)
         let plan = MoleParse.removalPlan(from: lines)
-        if plan.entries.isEmpty {
-            plans[app.path] = .failed("Mole n'a pas produit de plan pour cette app.")
-        } else {
+        if result.status == 0 && !plan.removed.isEmpty {
             plans[app.path] = .ready(plan)
+            return
         }
+        if let reason = MoleParse.uninstallRefusal(from: lines) {
+            plans[app.path] = .refused(reason)
+        } else if result.output.contains("uninstall scan timed out") {
+            plans[app.path] = .failed("Mole a mis trop de temps à analyser cette app. Rien n'a été supprimé.")
+        } else {
+            plans[app.path] = .failed("Mole n'a pas pu analyser cette app. Rien n'a été supprimé.")
+        }
+        // Sans plan, l'app ne peut pas partir avec les autres : on la décoche, en laissant la raison visible.
+        selection.remove(app.path)
     }
 
     var filteredApps: [InstalledApp] {
@@ -387,6 +414,22 @@ final class UninstallStore {
     }
 
     var selectedApps: [InstalledApp] { apps.filter { selection.contains($0.path) } }
+
+    /// On ne confirme qu'un plan déjà affiché : il doit être prêt pour chaque app cochée.
+    var isSelectionReady: Bool {
+        !selection.isEmpty && selection.allSatisfy { path in
+            if case .ready = plans[path] { return true }
+            return false
+        }
+    }
+
+    /// Une app dépliée garde ses réglages et ses caches faute d'accès complet au disque.
+    var needsDiskAccess: Bool {
+        expanded.contains { path in
+            if case .ready(let plan) = plans[path] { return plan.narrowing?.isFixedByDiskAccess ?? false }
+            return false
+        }
+    }
 
     func load() async {
         loading = true

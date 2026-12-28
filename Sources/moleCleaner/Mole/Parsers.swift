@@ -323,11 +323,11 @@ enum PlanCategory: Int, CaseIterable, Hashable {
     static func of(_ path: String) -> PlanCategory {
         if path.hasSuffix(".app") { return .application }
         if path.contains("/Application Support/") { return .appSupport }
-        if path.contains("/Containers/") || path.contains("/Group Containers/") { return .containers }
+        if ["/Containers/", "/Group Containers/", "/Application Scripts/"].contains(where: { path.contains($0) }) { return .containers }
         if path.contains("/Caches/") || path.contains("/Caches") { return .caches }
         if path.contains("/Logs/") || path.contains("/Logs") { return .logs }
         if path.contains("/Preferences/") { return .preferences }
-        if path.contains("/HTTPStorages/") { return .httpStorage }
+        if path.contains("/HTTPStorages/") || path.contains("/WebKit/") { return .httpStorage }
         if path.contains("/Saved Application State/") { return .savedState }
         if path.contains("/LaunchAgents/") || path.contains("/LaunchDaemons/") { return .launchAgents }
         return .other
@@ -336,56 +336,70 @@ enum PlanCategory: Int, CaseIterable, Hashable {
 
 struct RemovalPlan: Hashable {
     struct Entry: Identifiable, Hashable {
-        enum Kind: Hashable { case remove, system, reviewOnly }
+        /// `reviewOnly` et `kept` ne sont pas supprimés : Mole les signale seulement.
+        enum Kind: Hashable { case remove, system, reviewOnly, kept }
         let id = UUID()
         let path: String
-        let sizeText: String
+        /// 0 quand Mole n'a pas mesuré l'élément.
         let bytes: Int64
         let kind: Kind
+        /// Mole range ce fichier parmi les données personnelles.
+        var isPersonal = false
         var category: PlanCategory { PlanCategory.of(path) }
+        var isRemoved: Bool { kind == .remove || kind == .system }
+    }
+
+    /// Pourquoi Mole se limite au bundle et laisse les fichiers annexes de l'app.
+    enum Narrowing: Hashable {
+        case unreadablePaths, uncheckedCopies, otherCopy, timedOut
+
+        /// L'accès complet au disque lève ces deux causes, pas les autres.
+        var isFixedByDiskAccess: Bool { self == .unreadablePaths || self == .uncheckedCopies }
+
+        var explanation: String {
+            switch self {
+            case .unreadablePaths: "Mole n'a pas pu lire certains dossiers."
+            case .uncheckedCopies: "Mole n'a pas pu vérifier s'il existe une autre copie de l'app."
+            case .otherCopy: "Une autre copie de l'app s'en sert encore."
+            case .timedOut: "La recherche de ses fichiers a pris trop de temps."
+            }
+        }
     }
 
     var entries: [Entry] = []
-    /// Avertissements de Mole (ex. restes partagés laissés en place).
-    var notes: [String] = []
-    /// Mole a réduit le plan au bundle : il n'a pas pu exclure un autre exemplaire de l'app.
-    var narrowed = false
-    var summary: String?
+    var narrowing: Narrowing?
 
-    var totalBytes: Int64 { entries.filter { $0.kind != .reviewOnly }.map(\.bytes).reduce(0, +) }
+    var removed: [Entry] { entries.filter(\.isRemoved) }
+    var leftInPlace: [Entry] { entries.filter { !$0.isRemoved } }
+    var totalBytes: Int64 { removed.map(\.bytes).reduce(0, +) }
 
     var groups: [(category: PlanCategory, entries: [Entry])] {
         PlanCategory.allCases.compactMap { category in
-            let matching = entries.filter { $0.category == category }
+            let matching = removed.filter { $0.category == category }
             return matching.isEmpty ? nil : (category, matching)
         }
     }
 }
 
 extension MoleParse {
+    /// Plan de `mo uninstall --dry-run`, tel que l'écrit Mole 1.77 (les formats d'avant restent lus).
     static func removalPlan(from lines: [String]) -> RemovalPlan {
+        enum Section { case none, files, personalRemoved, personalKept }
         var plan = RemovalPlan()
-        var inFileList = false
+        var section = Section.none
         for raw in lines {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("Files to be removed") { inFileList = true; continue }
-            if trimmed.contains("left in place") || trimmed.contains("could not be read") {
-                plan.narrowed = true
-                // L'invite « Proceed with uninstallation? [y/N] » n'a pas de retour à la ligne :
-                // elle se colle au début de l'avertissement.
-                var note = trimmed
-                if let prompt = note.range(of: "[y/N] ") { note = String(note[prompt.upperBound...]) }
-                plan.notes.append(note)
-                continue
-            }
-            if trimmed.hasPrefix("Would remove") || trimmed.hasPrefix("Would free") {
-                plan.summary = trimmed
-                continue
-            }
-            guard inFileList else { continue }
+            // Dans un terminal, ces titres se terminent par « , press D to choose: ».
+            if trimmed.hasPrefix("Files to be removed") { section = .files; continue }
+            if trimmed.hasPrefix("Personal data to remove") { section = .personalRemoved; continue }
+            if trimmed.hasPrefix("Personal data kept") { section = .personalKept; continue }
+
             let line = LogLine(id: 0, raw: raw)
             var text = line.text
-            var kind = RemovalPlan.Entry.Kind.remove
+            if let narrowing = narrowingReason(in: text) { plan.narrowing = narrowing; continue }
+            guard section != .none else { continue }
+
+            var kind = section == .personalKept ? RemovalPlan.Entry.Kind.kept : .remove
             for (prefix, value) in [("System:", RemovalPlan.Entry.Kind.system), ("Review only:", .reviewOnly)]
             where text.hasPrefix(prefix) {
                 kind = value
@@ -393,14 +407,44 @@ extension MoleParse {
             }
             guard text.hasPrefix("/") || text.hasPrefix("~") else { continue } // en-tête d'app, pas un fichier
             var path = text
-            var sizeText = ""
-            if let separator = text.range(of: " , ", options: .backwards) {
-                path = String(text[..<separator.lowerBound])
-                sizeText = String(text[separator.upperBound...])
+            var size: Int64 = 0
+            // Mole 1.77 sépare la taille par « · », les versions d'avant par une virgule. Elle peut manquer.
+            for mark in [" · ", " , "] {
+                guard let separator = text.range(of: mark, options: .backwards) else { continue }
+                let tail = String(text[separator.upperBound...])
+                guard let measured = bytes(in: tail) else { continue }
+                path = String(text[..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
+                size = measured
+                break
             }
-            plan.entries.append(RemovalPlan.Entry(path: expandTilde(path), sizeText: sizeText,
-                                                  bytes: bytes(in: sizeText) ?? 0, kind: kind))
+            plan.entries.append(RemovalPlan.Entry(path: expandTilde(path), bytes: size, kind: kind,
+                                                  isPersonal: section != .files))
         }
         return plan
+    }
+
+    private static func narrowingReason(in text: String) -> RemovalPlan.Narrowing? {
+        if text.hasPrefix("Leftovers kept (scan timed out") { return .timedOut }
+        if text.hasPrefix("Shared leftovers kept") {
+            if text.contains("another copy") { return .otherCopy }
+            return text.contains("other copies") ? .uncheckedCopies : .unreadablePaths
+        }
+        // Formulations antérieures à Mole 1.77.
+        if text.contains("left in place") || text.contains("could not be read") { return .uncheckedCopies }
+        return nil
+    }
+
+    /// Raison pour laquelle Mole refuse de désinstaller une app, ou `nil` s'il ne l'a pas refusée.
+    static func uninstallRefusal(from lines: [String]) -> String? {
+        for line in lines.map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            if line.contains("cannot be removed safely by Mole") {
+                return "Mole ne peut pas désinstaller cette app. Utilise son propre désinstalleur, souvent placé dans le même dossier, ou supprime-la depuis le Finder."
+            }
+            if let start = line.range(of: " requires the official "), line.hasSuffix(" uninstaller") {
+                let vendor = line[start.upperBound...].dropLast(" uninstaller".count)
+                return "Cette app se retire avec le désinstalleur officiel de \(vendor), pas avec Mole."
+            }
+        }
+        return nil
     }
 }

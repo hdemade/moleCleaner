@@ -46,18 +46,6 @@ enum MoleCLI {
     static let cleanListFile = configDirectory + "/clean-list.txt"
 }
 
-/// Mole ne peut prouver qu'aucun autre exemplaire d'une app n'existe que s'il peut lister
-/// tous les volumes montés. Sinon il limite la désinstallation au bundle `.app`.
-/// `/Volumes/com.apple.TimeMachine.localsnapshots` existe sur tous les Mac et n'est lisible
-/// qu'avec l'accès complet au disque.
 enum VolumeAccess {
-    static func unreadableVolumes() -> [String] {
-        let manager = FileManager.default
-        guard let entries = try? manager.contentsOfDirectory(atPath: "/Volumes") else { return [] }
-        return entries
-            .filter { (try? manager.contentsOfDirectory(atPath: "/Volumes/\($0)")) == nil }
-            .sorted()
-    }
-
     static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
 }

@@ -19,7 +19,7 @@ struct DiskItemsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             PageIntro(text: subtitle)
-            if let error = store.lastError { ErrorBanner(message: error) }
+            if let error = store.lastError, !store.scanFailed { ErrorBanner(message: error) }
             if let report = store.report {
                 TrashReportView(count: report.count, singular: "élément mis", plural: "éléments mis",
                                 bytes: report.bytes, failures: report.failures)
@@ -35,7 +35,7 @@ struct DiskItemsView: View {
                     ContentUnavailableView {
                         Label("L'analyse n'a pas abouti", systemImage: "exclamationmark.triangle")
                     } description: {
-                        Text("Rien n'a été supprimé.")
+                        Text(store.lastError ?? "")
                     } actions: {
                         Button("Réessayer") { Task { await store.scan() } }
                     }
