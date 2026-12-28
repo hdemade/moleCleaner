@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 APP="build/moleCleaner.app"
 BIN="$APP/Contents/MacOS/moleCleaner"
-VERSION="2.0.1"
+VERSION="2.0.2"
 INSTALL=false
 UNIVERSAL=false
 for arg in "$@"; do
