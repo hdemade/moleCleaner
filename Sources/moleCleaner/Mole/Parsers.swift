@@ -368,10 +368,12 @@ struct RemovalPlan: Hashable {
 
     var entries: [Entry] = []
     var narrowing: Narrowing?
+    /// Total annoncé par Mole. Il fait foi : la somme des lignes, déjà arrondies, peut s'en écarter.
+    var announcedBytes: Int64?
 
     var removed: [Entry] { entries.filter(\.isRemoved) }
     var leftInPlace: [Entry] { entries.filter { !$0.isRemoved } }
-    var totalBytes: Int64 { removed.map(\.bytes).reduce(0, +) }
+    var totalBytes: Int64 { announcedBytes ?? removed.map(\.bytes).reduce(0, +) }
 
     var groups: [(category: PlanCategory, entries: [Entry])] {
         PlanCategory.allCases.compactMap { category in
@@ -405,7 +407,13 @@ extension MoleParse {
                 kind = value
                 text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
             }
-            guard text.hasPrefix("/") || text.hasPrefix("~") else { continue } // en-tête d'app, pas un fichier
+            guard text.hasPrefix("/") || text.hasPrefix("~") else {
+                // En-tête de l'app : « Nom · 8.6MB », tout compris.
+                if section == .files, let mark = text.range(of: " · ", options: .backwards) {
+                    plan.announcedBytes = bytes(in: String(text[mark.upperBound...]))
+                }
+                continue
+            }
             var path = text
             var size: Int64 = 0
             // Mole 1.77 sépare la taille par « · », les versions d'avant par une virgule. Elle peut manquer.
@@ -426,8 +434,9 @@ extension MoleParse {
     private static func narrowingReason(in text: String) -> RemovalPlan.Narrowing? {
         if text.hasPrefix("Leftovers kept (scan timed out") { return .timedOut }
         if text.hasPrefix("Shared leftovers kept") {
-            if text.contains("another copy") { return .otherCopy }
-            return text.contains("other copies") ? .uncheckedCopies : .unreadablePaths
+            // Le motif peut citer un chemin : on compare le début du texte, pas son contenu.
+            if text.hasPrefix("Shared leftovers kept because another copy") { return .otherCopy }
+            return text.hasPrefix("Shared leftovers kept (other copies") ? .uncheckedCopies : .unreadablePaths
         }
         // Formulations antérieures à Mole 1.77.
         if text.contains("left in place") || text.contains("could not be read") { return .uncheckedCopies }

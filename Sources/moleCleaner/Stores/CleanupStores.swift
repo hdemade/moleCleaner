@@ -380,7 +380,7 @@ final class UninstallStore {
     }
 
     /// `mo uninstall --dry-run` n'écrit ni ne supprime rien : il imprime le plan.
-    /// Il pose deux confirmations, auxquelles on répond par le tube d'entrée.
+    /// Depuis la 1.77 il ne demande rien sans terminal ; le « y » sert aux versions d'avant.
     private func loadPlan(_ app: InstalledApp) async {
         plans[app.path] = .loading
         var env = MoleCLI.environment
