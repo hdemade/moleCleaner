@@ -15,7 +15,10 @@ final class Snapshotter {
     func run() async {
         let window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1120, height: 740),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: ContentView().environment(model))
+        let hosting = NSHostingView(rootView: ContentView().environment(model))
+        // Sans cela, la barre d'outils SwiftUI n'est pas transmise à une fenêtre AppKit.
+        hosting.sceneBridgingOptions = [.all]
+        window.contentView = hosting
         window.orderFrontRegardless()
         self.window = window
 
@@ -27,14 +30,17 @@ final class Snapshotter {
         for (page, delay) in pages {
             model.page = page
             try? await Task.sleep(for: .seconds(delay))
-            snap(window.contentView, name: page.rawValue)
+            // Le cadre de la fenêtre contient aussi la barre d'outils.
+            snap(window.contentView?.superview, name: page.rawValue)
         }
 
-        // Analyse à la largeur minimale de la fenêtre : les noms doivent rester lisibles.
+        // Largeur minimale de la fenêtre : noms et colonnes doivent rester lisibles.
         window.setContentSize(NSSize(width: 860, height: 560))
-        model.page = .analyze
-        try? await Task.sleep(for: .seconds(4))
-        snap(window.contentView, name: "analyze-narrow")
+        for page in [Page.analyze, .history, .duplicates, .uninstall] {
+            model.page = page
+            try? await Task.sleep(for: .seconds(4))
+            snap(window.contentView?.superview, name: "\(page.rawValue)-narrow")
+        }
 
         let menu = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 300, height: 380),
                             styleMask: [.borderless], backing: .buffered, defer: false)

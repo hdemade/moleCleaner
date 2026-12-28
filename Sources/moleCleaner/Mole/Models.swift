@@ -198,6 +198,11 @@ enum Format {
 
     static func percent(_ value: Double?) -> String {
         guard let value else { return "—" }
-        return String(format: "%.0f %%", value)
+        return String(format: "%.0f\u{00A0}%%", value)
+    }
+
+    /// « 1 élément », « 3 éléments ».
+    static func count(_ value: Int, _ singular: String, _ plural: String) -> String {
+        "\(value.formatted())\u{00A0}\(value > 1 ? plural : singular)"
     }
 }

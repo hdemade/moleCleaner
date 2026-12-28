@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// Popup du lancement quand l'accès complet au disque n'est pas accordé.
+/// Explique l'accès complet au disque, ouverte depuis une page où il manque.
 struct DiskAccessSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        @Bindable var diskAccess = model.diskAccess
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .top, spacing: 14) {
                 ZStack {
@@ -35,11 +36,13 @@ struct DiskAccessSheet: View {
             .fixedSize(horizontal: false, vertical: true)
 
             HStack {
-                Button("Refuser") {
-                    model.diskAccess.decline()
-                    dismiss()
-                }
+                Toggle("Ne plus me le signaler", isOn: Binding(
+                    get: { !diskAccess.showsReminder },
+                    set: { diskAccess.showsReminder = !$0 }
+                ))
                 Spacer()
+                Button("Plus tard") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Button("Ouvrir les réglages") {
                     model.diskAccess.openSettings()
                     dismiss()

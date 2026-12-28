@@ -109,6 +109,58 @@ enum MoleParse {
     }
 }
 
+// MARK: - Optimize
+
+/// Tâches de l'aperçu d'optimisation, rangées selon ce qu'elles demandent.
+struct OptimizePlan {
+    /// Tâches que Mole exécuterait.
+    var planned: [OutputSection] = []
+    /// Avertissements, échecs et phrases inconnues : jamais présentés comme « en ordre ».
+    var attention: [OutputSection] = []
+    /// Tâches déjà en ordre ou ignorées.
+    var settled: [OutputSection] = []
+}
+
+extension MoleParse {
+    /// Le glyphe ne suffit pas : depuis Mole 1.77, toutes les lignes de l'aperçu portent « ○ ».
+    static func optimizePlan(sections: [OutputSection], summary: MoleSummary?) -> OptimizePlan {
+        var plan = OptimizePlan()
+        var ambiguous: [OutputSection] = []
+        for section in sections where !section.entries.isEmpty {
+            if section.entries.contains(where: { MoleText.isPlanned($0.text) }) {
+                plan.planned.append(section)
+            } else if section.entries.contains(where: { MoleText.isAmbiguousPlan($0.text) }) {
+                ambiguous.append(section)
+            } else if section.entries.allSatisfy(isSettled) {
+                plan.settled.append(section)
+            } else {
+                plan.attention.append(section)
+            }
+        }
+        // Le total de Mole (« Would apply 3 optimizations ») dit si ces tâches changeraient quelque chose.
+        if let count = plannedCount(summary), count <= plan.planned.count {
+            plan.settled = ambiguous + plan.settled
+        } else {
+            plan.planned += ambiguous
+        }
+        return plan
+    }
+
+    private static func plannedCount(_ summary: MoleSummary?) -> Int? {
+        let prefix = "Would apply "
+        guard let line = summary?.details.map({ classify($0).1 }).first(where: { $0.hasPrefix(prefix) }) else { return nil }
+        return Int(line.dropFirst(prefix.count).prefix(while: \.isNumber))
+    }
+
+    private static func isSettled(_ line: LogLine) -> Bool {
+        guard line.kind != .warning, line.kind != .error, line.kind != .hint else { return false }
+        let text = line.text.lowercased()
+        let problems = ["failed", "not readable", "could not", "broken", "missing", "issues detected", "timed out", "incomplete"]
+        let settled = ["already", "healthy", " valid", "no legacy", "skipped", "verified ok", "not found"]
+        return !problems.contains { text.contains($0) } && settled.contains { text.contains($0) }
+    }
+}
+
 // MARK: - Clean
 
 struct CleanEntry: Identifiable, Hashable {

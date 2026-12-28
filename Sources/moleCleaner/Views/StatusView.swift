@@ -10,7 +10,7 @@ struct StatusView: View {
                 if let error = store.lastError { ErrorBanner(message: error) }
                 if let snap = store.snapshot {
                     header(snap, hardware: store.hardware)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 14)], spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 14, alignment: .top)], spacing: 14) {
                         cpuCard(snap, store: store)
                         memoryCard(snap, store: store)
                         diskCard(snap)
@@ -46,7 +46,7 @@ struct StatusView: View {
                 Text([hardware?.os_version, snap.uptime.map { "allumé depuis \(MoleText.duration($0))" }, snap.procs.map { "\($0) processus" }]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.callout)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
         }
@@ -115,16 +115,22 @@ struct StatusView: View {
 
     private func networkCard(_ snap: StatusSnapshot, store: StatusStore) -> some View {
         Card(title: "Réseau", symbol: "network") {
+            // Même échelle pour les deux courbes, sinon 2 Ko/s peut monter aussi haut que 7 Ko/s.
+            let peak = (store.rxHistory + store.txHistory).map(\.value).max() ?? 0
             HStack {
-                stat("Réception", Format.rate(snap.networkRx))
-                stat("Envoi", Format.rate(snap.networkTx))
+                stat("Réception", Format.rate(snap.networkRx), dot: .teal)
+                stat("Envoi", Format.rate(snap.networkTx), dot: .orange)
                 if let ip = snap.primaryIP { stat("IP", ip) }
             }
             ZStack {
-                Sparkline(samples: store.rxHistory, tint: .teal)
-                Sparkline(samples: store.txHistory, tint: .orange)
+                Sparkline(samples: store.rxHistory, tint: .teal, maxValue: max(peak, 0.001))
+                Sparkline(samples: store.txHistory, tint: .orange, maxValue: max(peak, 0.001))
             }
             .frame(height: 50)
+            Text("Pic affiché : \(Format.rate(peak))")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
     }
 
@@ -140,9 +146,9 @@ struct StatusView: View {
                 if let cycles = battery.cycle_count { stat("Cycles", "\(cycles)") }
             }
             HStack {
-                if let power = thermal?.system_power, power > 0 { stat("Consommation", Format.decimal(power, digits: 1) + " W") }
-                if let temp = thermal?.battery_temp, temp > 0 { stat("Temp. batterie", String(format: "%.0f °C", temp)) }
-                if let temp = thermal?.cpu_temp, temp > 0 { stat("Temp. CPU", String(format: "%.0f °C", temp)) }
+                if let power = thermal?.system_power, power > 0 { stat("Consommation", Format.decimal(power, digits: 1) + "\u{00A0}W") }
+                if let temp = thermal?.battery_temp, temp > 0 { stat("Temp. batterie", String(format: "%.0f\u{00A0}°C", temp)) }
+                if let temp = thermal?.cpu_temp, temp > 0 { stat("Temp. CPU", String(format: "%.0f\u{00A0}°C", temp)) }
             }
         }
     }
@@ -154,7 +160,13 @@ struct StatusView: View {
                     GridRow {
                         Text(proc.name ?? "?").lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Text(Format.decimal(proc.cpu ?? 0, digits: 1) + " %").monospacedDigit().foregroundStyle(usageColor(proc.cpu ?? 0))
+                        HStack(spacing: 5) {
+                            // La couleur ne signale que les processus gourmands, à côté du texte.
+                            if (proc.cpu ?? 0) >= 60 {
+                                Circle().fill(usageColor(proc.cpu ?? 0)).frame(width: 7, height: 7)
+                            }
+                            Text(Format.decimal(proc.cpu ?? 0, digits: 1) + "\u{00A0}%").monospacedDigit()
+                        }
                         Text(Format.memory(proc.memory_bytes ?? 0)).monospacedDigit().foregroundStyle(.secondary)
                     }
                     .font(.callout)
@@ -163,9 +175,13 @@ struct StatusView: View {
         }
     }
 
-    private func stat(_ label: String, _ value: String) -> some View {
+    /// `dot` : couleur de la courbe correspondante, pour servir de légende.
+    private func stat(_ label: String, _ value: String, dot: Color? = nil) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(label).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
+                Text(label).font(.caption2).foregroundStyle(.secondary)
+            }
             Text(value).font(.callout).monospacedDigit().lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -16,19 +16,12 @@ struct DiskItemsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            PageHeader(title: title, subtitle: subtitle) {
-                HStack {
-                    Button { Task { await store.scan() } } label: { Label("Analyser", systemImage: "arrow.clockwise") }
-                        .disabled(store.phase == .scanning || store.phase == .trashing)
-                    Button { confirming = true } label: {
-                        Label("Mettre à la Corbeille", systemImage: "trash")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.selection.isEmpty || store.phase != .ready || model.lock.active != nil)
-                }
-            }
+            PageIntro(text: subtitle)
             if let error = store.lastError { ErrorBanner(message: error) }
-            if let report = store.report { reportView(report) }
+            if let report = store.report {
+                TrashReportView(count: report.count, singular: "élément mis", plural: "éléments mis",
+                                bytes: report.bytes, failures: report.failures)
+            }
 
             switch store.phase {
             case .idle:
@@ -47,8 +40,15 @@ struct DiskItemsView: View {
         }
         .padding(20)
         .navigationTitle(title)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { RefreshButton() }
+            ToolbarItem(placement: .primaryAction) {
+                MainActionButton(title: "Mettre à la Corbeille…", symbol: "trash") { confirming = true }
+                    .disabled(store.selection.isEmpty || store.phase != .ready || model.lock.active != nil)
+            }
+        }
         .task { if store.phase == .idle { await store.scan() } }
-        .confirmationDialog("Mettre \(store.selection.count) élément(s) à la Corbeille ?", isPresented: $confirming) {
+        .confirmationDialog("Mettre \(Format.count(store.selection.count, "élément", "éléments")) à la Corbeille ?", isPresented: $confirming) {
             Button("Mettre à la Corbeille (\(Format.bytes(store.selectedBytes)))", role: .destructive) {
                 Task { await store.trashSelected() }
             }
@@ -58,65 +58,84 @@ struct DiskItemsView: View {
     }
 
     private var table: some View {
-        Table(store.items.sorted(using: sortOrder), sortOrder: $sortOrder) {
+        Table(of: DiskItem.self, sortOrder: $sortOrder) {
             TableColumn("") { item in
                 Toggle(item.name, isOn: Binding(
                     get: { store.selection.contains(item.path) },
-                    set: { on in
-                        if on { store.selection.insert(item.path) } else { store.selection.remove(item.path) }
-                    }
+                    set: { _ in toggle(item) }
                 ))
                 .labelsHidden()
             }
             .width(24)
             TableColumn("Nom", value: \.name) { item in
-                HStack(spacing: 6) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable().frame(width: 18, height: 18)
-                    Text(item.name).lineLimit(1)
+                cell(item) {
+                    HStack(spacing: 6) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable().frame(width: 18, height: 18)
+                        Text(item.name).lineLimit(1)
+                    }
                 }
             }
             TableColumn(store.kind == .purge ? "Projet" : "Source", value: \.source) { item in
-                Text(store.kind == .purge ? item.source : MoleText.localize(item.source))
+                cell(item) { Text(store.kind == .purge ? item.source : MoleText.localize(item.source)) }
             }
-                .width(min: 90, ideal: 140)
+            .width(min: 90, ideal: 140)
             TableColumn("Emplacement", value: \.path) { item in
-                Text((item.path as NSString).deletingLastPathComponent.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(item.path)
+                cell(item) {
+                    Text((item.path as NSString).deletingLastPathComponent.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(item.path)
+                }
             }
             TableColumn("Taille", value: \.bytes) { item in
-                Text(MoleText.units(item.sizeText)).monospacedDigit()
+                cell(item) { Text(MoleText.units(item.sizeText)).monospacedDigit() }
             }
             .width(min: 70, ideal: 90)
+            TableColumn("") { item in
+                Button { revealInFinder(item.path) } label: { Image(systemName: "folder") }
+                    .buttonStyle(.borderless)
+                    .help("Afficher dans le Finder")
+                    .accessibilityLabel("Afficher \(item.name) dans le Finder")
+            }
+            .width(28)
+        } rows: {
+            ForEach(store.items.sorted(using: sortOrder)) { item in
+                TableRow(item).contextMenu {
+                    Button("Afficher dans le Finder") { revealInFinder(item.path) }
+                    Button(store.selection.contains(item.path) ? "Décocher" : "Cocher") { toggle(item) }
+                }
+            }
         }
-        .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { paths in
-            paths.forEach(revealInFinder)
+    }
+
+    /// Cliquer n'importe où sur une ligne la coche, comme dans Doublons et Désinstallation.
+    private func cell<Content: View>(_ item: DiskItem, @ViewBuilder content: () -> Content) -> some View {
+        content()
+            .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { toggle(item) }
+    }
+
+    private func toggle(_ item: DiskItem) {
+        guard store.phase == .ready else { return }
+        if store.selection.contains(item.path) {
+            store.selection.remove(item.path)
+        } else {
+            store.selection.insert(item.path)
         }
     }
 
     private var footer: some View {
         HStack {
-            Button("Tout sélectionner") { store.selection = Set(store.items.map(\.path)) }
-            Button("Aucun") { store.selection = [] }
+            Button("Tout cocher") { store.selection = Set(store.items.map(\.path)) }
+            Button("Tout décocher") { store.selection = [] }
+                .disabled(store.selection.isEmpty)
             Spacer()
             if store.phase == .trashing { ProgressView().controlSize(.small) }
-            Text("\(store.selection.count) sélectionné(s) · \(Format.bytes(store.selectedBytes)) sur \(Format.bytes(store.totalBytes))")
+            Text("\(Format.count(store.selection.count, "sélectionné", "sélectionnés")) · \(Format.bytes(store.selectedBytes)) sur \(Format.bytes(store.totalBytes))")
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
-        }
-        .font(.callout)
-    }
-
-    private func reportView(_ report: DiskItemStore.TrashReport) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("\(report.count) élément(s) mis à la Corbeille, \(Format.bytes(report.bytes)) récupérables en la vidant.",
-                  systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-            ForEach(report.failures, id: \.self) { failure in
-                Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            }
         }
         .font(.callout)
     }

@@ -23,6 +23,7 @@ struct MoleCleanerApp: App {
                     Task { await model.update.check() }
                 }
             }
+            PageCommands(model: model)
         }
 
         MenuBarExtra {
@@ -34,6 +35,28 @@ struct MoleCleanerApp: App {
 
         Settings {
             SettingsView().environment(model)
+        }
+    }
+}
+
+/// Menu « Aller » : chaque page de ⌘1 à ⌘9, et ⌘R pour relancer l'analyse de la page affichée.
+struct PageCommands: Commands {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandMenu("Aller") {
+            ForEach(Array(Page.groups.flatMap(\.pages).enumerated()), id: \.element) { index, page in
+                Button(page.title) {
+                    model.page = page
+                    openWindow(id: "main")
+                }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
+            }
+            Divider()
+            Button("Actualiser la page") { model.refreshPage() }
+                .keyboardShortcut("r")
+                .disabled(!model.canRefreshPage)
         }
     }
 }

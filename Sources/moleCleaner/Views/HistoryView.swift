@@ -13,41 +13,33 @@ struct HistoryView: View {
     var body: some View {
         let store = model.history
         VStack(alignment: .leading, spacing: 14) {
-            PageHeader(title: "Historique", subtitle: "Sessions enregistrées par Mole (mo history). Les mises à la Corbeille faites depuis Projets et Installeurs n'y figurent pas.") {
-                HStack {
-                    if let path = store.logs?.operations {
-                        Button("Journal des opérations") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                    }
-                    if let path = store.logs?.deletions {
-                        Button("Journal des suppressions") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
-                    }
-                    Button { Task { await store.load() } } label: { Label("Actualiser", systemImage: "arrow.clockwise") }
-                }
-            }
+            PageIntro(text: "Sessions enregistrées par Mole (mo history). Un aperçu ne supprime rien. Les mises à la Corbeille faites depuis Projets, Installeurs et Doublons n'y figurent pas.")
             if let error = store.lastError { ErrorBanner(message: error) }
             if store.sessions.isEmpty && !store.loading {
                 ContentUnavailableView("Aucune session", systemImage: "clock", description: Text("Lance un nettoyage ou une optimisation pour remplir l'historique."))
             } else {
                 Table(store.sessions) {
-                    TableColumn("Commande") { session in
+                    TableColumn("Action") { session in
                         Label(commandTitle(session.command), systemImage: commandSymbol(session.command))
+                            .foregroundStyle(isPreview(session) ? .secondary : .primary)
                     }
                     .width(min: 175, ideal: 190)
                     TableColumn("Date") { session in Text(dateText(session.started_at)) }
                         .width(min: 145, ideal: 150)
-                    TableColumn("Durée") { session in Text(duration(session)).monospacedDigit() }
-                        .width(70)
-                    TableColumn("Éléments") { session in Text("\(session.items ?? 0)").monospacedDigit() }
-                        .width(70)
-                    TableColumn("Taille") { session in Text(session.size.map(MoleText.units) ?? "—").monospacedDigit() }
-                        .width(80)
-                    TableColumn("Supprimés / Corbeille / Ignorés") { session in
-                        let actions = session.actions
-                        Text("\(actions?.removed ?? 0) / \(actions?.trashed ?? 0) / \(actions?.skipped ?? 0)").monospacedDigit()
+                    TableColumn("Espace libéré") { session in
+                        Text(isPreview(session) ? "—" : session.size.map(MoleText.units) ?? "—").monospacedDigit()
+                    }
+                    .width(min: 85, ideal: 95)
+                    TableColumn("Détail") { session in
+                        Text(detail(session)).foregroundStyle(.secondary).lineLimit(1).help(detail(session))
                     }
                     TableColumn("Échecs") { session in
                         let failed = (session.actions?.failed ?? 0) + (session.failed_tasks ?? 0)
-                        Text("\(failed)").monospacedDigit().foregroundStyle(failed > 0 ? .orange : .secondary)
+                        if failed > 0 {
+                            Label("\(failed)", systemImage: "exclamationmark.triangle.fill").statusLabel(.orange).monospacedDigit()
+                        } else {
+                            Text("0").monospacedDigit().foregroundStyle(.secondary)
+                        }
                     }
                     .width(60)
                 }
@@ -55,6 +47,24 @@ struct HistoryView: View {
         }
         .padding(20)
         .navigationTitle("Historique")
+        .toolbar {
+            if store.logs?.operations != nil || store.logs?.deletions != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        if let path = store.logs?.operations {
+                            Button("Journal des opérations") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                        }
+                        if let path = store.logs?.deletions {
+                            Button("Journal des suppressions") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                        }
+                    } label: {
+                        Label("Journaux", systemImage: "doc.text")
+                    }
+                    .help("Ouvrir les journaux de Mole")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) { RefreshButton() }
+        }
         .task { await store.load() }
     }
 
@@ -63,6 +73,32 @@ struct HistoryView: View {
 
     private static func base(_ command: String) -> String {
         command.hasSuffix(previewSuffix) ? String(command.dropLast(previewSuffix.count)) : command
+    }
+
+    private func isPreview(_ session: HistoryResponse.Session) -> Bool {
+        session.command.hasSuffix(Self.previewSuffix)
+    }
+
+    /// « 12 supprimés, 3 ignorés · 42 s », ou pour un aperçu « 1,32 Go récupérables, rien supprimé · 40 s ».
+    private func detail(_ session: HistoryResponse.Session) -> String {
+        var parts: [String] = []
+        if isPreview(session) {
+            parts.append(session.size.map { "\(MoleText.units($0)) récupérables, rien supprimé" } ?? "Rien supprimé")
+        } else if let actions = session.actions {
+            let counts = [
+                (actions.removed ?? 0, "supprimé", "supprimés"),
+                (actions.trashed ?? 0, "mis à la Corbeille", "mis à la Corbeille"),
+                (actions.skipped ?? 0, "ignoré", "ignorés"),
+            ]
+            let shown = counts.filter { $0.0 > 0 }.map { Format.count($0.0, $0.1, $0.2) }
+            if !shown.isEmpty { parts.append(shown.joined(separator: ", ")) }
+        }
+        if parts.isEmpty, let items = session.items, items > 0 {
+            parts.append(Format.count(items, "élément traité", "éléments traités"))
+        }
+        let time = duration(session)
+        if time != "—" { parts.append(time) }
+        return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 
     private func commandTitle(_ command: String) -> String {
@@ -103,6 +139,6 @@ struct HistoryView: View {
         guard let start = session.started_at.flatMap(Self.parser.date(from:)),
               let end = session.ended_at.flatMap(Self.parser.date(from:)) else { return "—" }
         let seconds = Int(end.timeIntervalSince(start))
-        return seconds >= 60 ? "\(seconds / 60) min \(seconds % 60) s" : "\(seconds) s"
+        return seconds >= 60 ? "\(seconds / 60)\u{00A0}min \(seconds % 60)\u{00A0}s" : "\(seconds)\u{00A0}s"
     }
 }

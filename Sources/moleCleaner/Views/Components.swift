@@ -45,18 +45,44 @@ extension View {
     }
 }
 
+// MARK: - Messages d'état
+
+/// Texte dans la couleur normale, couleur réservée à l'icône : un texte vert ou orange est trop
+/// peu contrasté pour être lu sans effort.
+struct StatusLabelStyle: LabelStyle {
+    let tint: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            configuration.icon.foregroundStyle(tint)
+            configuration.title.foregroundStyle(.primary)
+        }
+    }
+}
+
+extension View {
+    func statusLabel(_ tint: Color) -> some View { labelStyle(StatusLabelStyle(tint: tint)) }
+}
+
 // MARK: - Cartes et jauges
 
 struct Card<Content: View>: View {
     let title: String
     let symbol: String
+    /// Valeur affichée à droite du titre, par exemple le total de la carte.
+    var trailing: String?
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: symbol)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline) {
+                Label(title, systemImage: symbol).foregroundStyle(.secondary)
+                if let trailing {
+                    Spacer(minLength: 8)
+                    Text(trailing).monospacedDigit()
+                }
+            }
+            .font(.subheadline.weight(.semibold))
             content
         }
         .padding(14)
@@ -205,6 +231,36 @@ extension LineKind {
     }
 }
 
+/// Anneau qui tourne autour du grand disque pendant une analyse ou une tâche. Il reste immobile
+/// quand « Réduire les animations » est activé : le texte sous le disque indique alors l'étape.
+struct HeroRing: View {
+    let diameter: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            Circle()
+                .stroke(Brand.gradient, lineWidth: 5)
+                .opacity(0.5)
+                .frame(width: diameter, height: diameter)
+        } else {
+            TimelineView(.animation) { context in
+                let time = context.date.timeIntervalSinceReferenceDate
+                // ZStack explicite : sans lui les cercles s'empilent verticalement.
+                ZStack {
+                    Circle()
+                        .stroke(.quaternary, lineWidth: 5)
+                    Circle()
+                        .trim(from: 0, to: 0.3)
+                        .stroke(Brand.angular, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(time.truncatingRemainder(dividingBy: 1.2) / 1.2 * 360))
+                }
+                .frame(width: diameter, height: diameter)
+            }
+        }
+    }
+}
+
 /// Affiche une session Mole en cours ou terminée : journal en direct, résumé, invite de mot de passe.
 struct RunLogView: View {
     @Bindable var session: TerminalSession
@@ -283,6 +339,7 @@ struct RunHero: View {
     var onClose: (() -> Void)?
 
     @LocalState private var showLog = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let diameter: CGFloat = 176
 
     private var running: Bool { session.isRunning }
@@ -357,22 +414,7 @@ struct RunHero: View {
 
     private var disc: some View {
         ZStack {
-            TimelineView(.animation) { context in
-                let time = context.date.timeIntervalSinceReferenceDate
-                // ZStack explicite : sans lui les cercles s'empilent verticalement.
-                ZStack {
-                    if running {
-                        Circle()
-                            .stroke(.quaternary, lineWidth: 5)
-                            .frame(width: diameter + 34, height: diameter + 34)
-                        Circle()
-                            .trim(from: 0, to: 0.3)
-                            .stroke(Brand.angular, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                            .frame(width: diameter + 34, height: diameter + 34)
-                            .rotationEffect(.degrees(time.truncatingRemainder(dividingBy: 1.2) / 1.2 * 360))
-                    }
-                }
-            }
+            if running { HeroRing(diameter: diameter + 34) }
             ZStack {
                 Circle()
                     .fill(failed ? Brand.warning : Brand.gradient)
@@ -381,7 +423,7 @@ struct RunHero: View {
                 Image(systemName: glyph)
                     .font(.system(size: 50, weight: .semibold))
                     .foregroundStyle(.white)
-                    .symbolEffect(.pulse, isActive: running)
+                    .symbolEffect(.pulse, isActive: running && !reduceMotion)
             }
             .frame(width: diameter, height: diameter)
         }
@@ -427,7 +469,7 @@ struct PasswordSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             if retry {
                 Label("Mot de passe incorrect, réessaie.", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .statusLabel(.red)
                     .font(.callout)
             }
             SecureField("Mot de passe", text: $password)
@@ -460,21 +502,70 @@ struct PasswordSheet: View {
 
 // MARK: - En-têtes de page
 
-struct PageHeader<Actions: View>: View {
-    let title: String
-    let subtitle: String
-    @ViewBuilder var actions: Actions
+/// Phrase d'introduction d'une page. Le titre et les actions sont dans la barre d'outils.
+struct PageIntro: View {
+    let text: String
 
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title2.weight(.semibold))
-                Text(subtitle).font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 20)
-            actions
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Bouton « Actualiser » de la barre d'outils. ⌘R passe par le menu Aller, qui appelle la même action.
+struct RefreshButton: View {
+    @Environment(AppModel.self) private var model
+    var title = "Actualiser"
+
+    var body: some View {
+        Button { model.refreshPage() } label: { Label(title, systemImage: "arrow.clockwise") }
+            .disabled(!model.canRefreshPage)
+            .help("\(title) (⌘R)")
+    }
+}
+
+/// Action principale d'une page, toujours à droite de la barre d'outils.
+struct MainActionButton: View {
+    let title: String
+    let symbol: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).labelStyle(.titleAndIcon)
         }
+        .buttonStyle(.borderedProminent)
+        .help(title)
+    }
+}
+
+/// Résultat d'une mise à la Corbeille, avec un accès direct à celle-ci.
+struct TrashReportView: View {
+    let count: Int
+    /// Singulier et pluriel : « 1 copie mise », « 3 copies mises ».
+    let singular: String
+    let plural: String
+    let bytes: Int64
+    let failures: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if count > 0 {
+                HStack(spacing: 10) {
+                    Label("\(Format.count(count, singular, plural)) à la Corbeille. Vide-la pour récupérer \(Format.bytes(bytes)).",
+                          systemImage: "checkmark.circle.fill")
+                        .statusLabel(.green)
+                    Button("Ouvrir la Corbeille", action: openTrash).controlSize(.small)
+                }
+            }
+            ForEach(failures, id: \.self) { failure in
+                Label(failure, systemImage: "exclamationmark.triangle.fill").statusLabel(.orange)
+            }
+        }
+        .font(.callout)
     }
 }
 
@@ -484,11 +575,17 @@ struct ErrorBanner: View {
     var body: some View {
         Label(message, systemImage: "exclamationmark.triangle.fill")
             .font(.callout)
-            .foregroundStyle(.orange)
+            .statusLabel(.orange)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
+}
+
+func openTrash() {
+    let trash = FileManager.default.urls(for: .trashDirectory, in: .userDomainMask).first
+        ?? URL(fileURLWithPath: NSHomeDirectory() + "/.Trash")
+    NSWorkspace.shared.open(trash)
 }
 
 func revealInFinder(_ path: String) {

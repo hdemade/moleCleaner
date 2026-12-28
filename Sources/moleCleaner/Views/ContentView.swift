@@ -11,20 +11,10 @@ struct ContentView: View {
         @Bindable var diskAccess = model.diskAccess
         NavigationSplitView {
             List(selection: $model.page) {
-                Section("Surveillance") { row(.status) }
-                Section("Nettoyage") {
-                    row(.clean)
-                    row(.purge)
-                    row(.installers)
-                }
-                Section("Disques") {
-                    row(.analyze)
-                    row(.duplicates)
-                }
-                Section("Applications") { row(.uninstall) }
-                Section("Maintenance") {
-                    row(.optimize)
-                    row(.history)
+                ForEach(Page.groups, id: \.title) { group in
+                    Section(group.title) {
+                        ForEach(group.pages) { row($0) }
+                    }
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
@@ -33,6 +23,10 @@ struct ContentView: View {
             PageDetail(page: model.page ?? .status)
         }
         .task { await model.bootstrap() }
+        // L'accès au disque se modifie dans Réglages Système : on relit l'état en revenant dans l'app.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.diskAccess.refresh()
+        }
         .sheet(isPresented: $diskAccess.showSheet, onDismiss: model.launchSheetDismissed) {
             DiskAccessSheet().environment(model)
         }
@@ -59,57 +53,43 @@ struct ContentView: View {
             if let active = model.lock.active {
                 Label("\(active) en cours", systemImage: "hourglass")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .statusLabel(.orange)
             }
-            HStack(alignment: .center, spacing: 4) {
-                VStack(alignment: .leading, spacing: 0) {
-                    versionButton(model.version.map { "Mole \($0)" } ?? "Mole",
-                                  newVersion: model.update.newVersion, product: "Mole") {
-                        model.update.showSheet = true
-                    }
-                    versionButton("moleCleaner \(model.appUpdate.currentVersion)",
-                                  newVersion: model.appUpdate.release?.version, product: "moleCleaner") {
-                        model.appUpdate.showSheet = true
-                    }
-                }
-                SettingsLink {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverHighlight(cornerRadius: 6, expand: EdgeInsets())
-                .help("Réglages")
-                .accessibilityLabel("Réglages")
+            if let version = model.appUpdate.release?.version {
+                updateButton("moleCleaner \(version) disponible") { model.appUpdate.showSheet = true }
             }
+            if let version = model.update.newVersion {
+                updateButton("Mole \(version) disponible") { model.update.showSheet = true }
+            }
+            SettingsLink {
+                Label("Réglages", systemImage: "gearshape")
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hoverHighlight(cornerRadius: 6, expand: EdgeInsets())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
     }
 
-    /// Version affichée en bas de la barre latérale, en orange avec une pastille quand une mise à
-    /// jour est disponible ; un clic ouvre la feuille de mise à jour correspondante.
-    private func versionButton(_ title: String, newVersion: String?, product: String,
-                               action: @escaping () -> Void) -> some View {
+    /// Mise à jour disponible ; un clic ouvre la feuille correspondante. Les versions installées
+    /// sont dans les Réglages.
+    private func updateButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Text(title)
-                if newVersion != nil {
-                    Circle().fill(.orange).frame(width: 6, height: 6)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(newVersion == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color.orange))
-            .padding(.vertical, 3)
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            Label(title, systemImage: "arrow.down.circle.fill")
+                .font(.callout)
+                .statusLabel(.orange)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .hoverHighlight(expand: EdgeInsets(top: 3, leading: 4, bottom: 3, trailing: 4))
-        .help(newVersion.map { "\(product) \($0) est disponible" } ?? "Rechercher les mises à jour de \(product)")
+        .hoverHighlight(cornerRadius: 6, expand: EdgeInsets())
     }
 }
 
@@ -151,7 +131,7 @@ struct MenuBarLabel: View {
         HStack(spacing: 4) {
             Image(systemName: "gauge.with.dots.needle.50percent")
             if showsCPU, let cpu = model.status.snapshot?.cpu?.usage {
-                Text("\(Int(cpu.rounded()))%").monospacedDigit()
+                Text(Format.percent(cpu)).monospacedDigit()
             }
         }
         .task { await model.bootstrap() }
@@ -219,7 +199,7 @@ struct MoleMissingView: View {
                     .keyboardShortcut(.defaultAction)
                     Text(setup.homebrewCommand)
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                     Button("Installer sans Homebrew…") { confirmingScript = true }
                         .buttonStyle(.link)
                 } else {
@@ -320,7 +300,7 @@ struct SettingsView: View {
                             loginError = error.localizedDescription
                         }
                     }
-                if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
+                if let loginError { Label(loginError, systemImage: "exclamationmark.triangle.fill").font(.caption).statusLabel(.red) }
             }
             Section("Accès au disque") {
                 LabeledContent("Accès complet au disque") {
@@ -329,7 +309,7 @@ struct SettingsView: View {
                         Button("Ouvrir les réglages") { model.diskAccess.openSettings() }
                     }
                 }
-                Toggle("Demander au lancement s'il n'est pas accordé", isOn: $diskAccess.promptAtLaunch)
+                Toggle("Signaler dans Nettoyage s'il n'est pas accordé", isOn: $diskAccess.showsReminder)
             }
             Section("moleCleaner") {
                 LabeledContent("Version installée", value: model.appUpdate.currentVersion)
@@ -385,9 +365,9 @@ struct SettingsView: View {
     private var diskAccessStatus: some View {
         switch model.diskAccess.hasFullAccess {
         case true?:
-            Label("Accordé", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+            Label("Accordé", systemImage: "checkmark.circle.fill").statusLabel(.green).font(.callout)
         case false?:
-            Label("Non accordé", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+            Label("Non accordé", systemImage: "exclamationmark.triangle.fill").statusLabel(.orange).font(.callout)
         case nil:
             Text("Inconnu").foregroundStyle(.secondary).font(.callout)
         }
@@ -403,11 +383,11 @@ struct SettingsView: View {
             }
             .font(.callout)
         case .upToDate:
-            Label("À jour", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+            Label("À jour", systemImage: "checkmark.circle.fill").statusLabel(.green).font(.callout)
         case .available(let release):
-            Label("\(release.version) disponible", systemImage: "arrow.down.circle.fill").foregroundStyle(.orange).font(.callout)
+            Label("\(release.version) disponible", systemImage: "arrow.down.circle.fill").statusLabel(.orange).font(.callout)
         case .failed:
-            Label("Échec de la vérification", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+            Label("Échec de la vérification", systemImage: "exclamationmark.triangle.fill").statusLabel(.orange).font(.callout)
         case .unknown:
             Text("—").foregroundStyle(.secondary).font(.callout)
         }
@@ -423,13 +403,13 @@ struct SettingsView: View {
             }
             .font(.callout)
         case .upToDate:
-            Label("À jour", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+            Label("À jour", systemImage: "checkmark.circle.fill").statusLabel(.green).font(.callout)
         case .available(let version):
-            Label("\(version) disponible", systemImage: "arrow.down.circle.fill").foregroundStyle(.orange).font(.callout)
+            Label("\(version) disponible", systemImage: "arrow.down.circle.fill").statusLabel(.orange).font(.callout)
         case .pendingHomebrew(let version):
-            Label("\(version) publiée", systemImage: "clock").foregroundStyle(.orange).font(.callout)
+            Label("\(version) publiée", systemImage: "clock").statusLabel(.orange).font(.callout)
         case .failed:
-            Label("Échec de la vérification", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+            Label("Échec de la vérification", systemImage: "exclamationmark.triangle.fill").statusLabel(.orange).font(.callout)
         case .unknown:
             Text("—").foregroundStyle(.secondary).font(.callout)
         }

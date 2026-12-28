@@ -15,6 +15,8 @@ final class CleanStore {
     private(set) var preview: CleanPreview?
     private(set) var fileGroups: [CleanListGroup] = []
     private(set) var session: TerminalSession?
+    /// Chemins protégés depuis l'aperçu affiché : Mole ne les nettoiera pas.
+    private(set) var protectedPaths: Set<String> = []
     var lastError: String?
 
     private let moPath: String
@@ -49,6 +51,7 @@ final class CleanStore {
         proc.onExit = { [weak self] _ in
             guard let self, self.phase == .scanning else { return }
             self.scanProcess = nil
+            self.protectedPaths = []
             self.preview = MoleParse.cleanPreview(from: self.scanLines)
             if let text = try? String(contentsOfFile: MoleCLI.cleanListFile, encoding: .utf8) {
                 self.fileGroups = MoleParse.cleanList(from: text)
@@ -93,9 +96,20 @@ final class CleanStore {
     func protect(_ path: String) {
         do {
             try Whitelist.add(path)
-            if var preview { preview.whitelist.append(path); self.preview = preview }
+            protectedPaths.insert(path)
         } catch {
-            lastError = "Impossible de modifier la whitelist : \(error.localizedDescription)"
+            lastError = "Impossible de modifier la liste de protection : \(error.localizedDescription)"
+        }
+    }
+
+    /// Annule une protection ajoutée depuis l'aperçu affiché.
+    func unprotect(_ path: String) {
+        guard protectedPaths.contains(path) else { return }
+        do {
+            try Whitelist.remove(path)
+            protectedPaths.remove(path)
+        } catch {
+            lastError = "Impossible de modifier la liste de protection : \(error.localizedDescription)"
         }
     }
 }
@@ -116,6 +130,14 @@ enum Whitelist {
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         text += path + "\n"
         try text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    /// Retire la ligne de ce chemin, sans toucher aux autres ni aux commentaires.
+    static func remove(_ path: String) throws {
+        let url = URL(fileURLWithPath: MoleCLI.whitelistFile)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let lines = text.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces) != path }
+        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
@@ -380,7 +402,7 @@ final class UninstallStore {
 @Observable
 @MainActor
 final class OptimizeStore {
-    private(set) var previewSections: [OutputSection] = []
+    private(set) var plan: OptimizePlan?
     private(set) var previewSummary: MoleSummary?
     private(set) var diagnosis: [LogLine] = []
     private(set) var loadingPreview = false
@@ -402,8 +424,10 @@ final class OptimizeStore {
         let lines = result.output.components(separatedBy: .newlines).map(ANSI.cleanLine)
         let parsed = MoleParse.sections(from: lines)
         diagnosis = parsed.sections.first { $0.title.localizedCaseInsensitiveContains("diagnosis") }?.entries ?? []
-        previewSections = parsed.sections.filter { !$0.title.localizedCaseInsensitiveContains("diagnosis") }
-        previewSummary = MoleParse.summary(from: lines)
+        let summary = MoleParse.summary(from: lines)
+        previewSummary = summary
+        plan = MoleParse.optimizePlan(
+            sections: parsed.sections.filter { !$0.title.localizedCaseInsensitiveContains("diagnosis") }, summary: summary)
     }
 
     func run(withAdmin: Bool) {

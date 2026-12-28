@@ -21,6 +21,13 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
 
     var id: String { rawValue }
 
+    /// Groupes de la barre latérale. Le menu Aller suit le même ordre, de ⌘1 à ⌘9.
+    static let groups: [(title: String, pages: [Page])] = [
+        ("Vue d'ensemble", [.status, .analyze]),
+        ("Libérer de l'espace", [.clean, .purge, .installers, .duplicates, .uninstall]),
+        ("Entretien", [.optimize, .history]),
+    ]
+
     var title: String {
         switch self {
         case .status: "État du système"
@@ -42,8 +49,8 @@ enum Page: String, CaseIterable, Identifiable, Hashable {
         case .duplicates: "doc.on.doc"
         case .clean: "sparkles"
         case .purge: "shippingbox"
-        case .installers: "externaldrive.badge.minus"
-        case .uninstall: "app.badge.checkmark"
+        case .installers: "arrow.down.app"
+        case .uninstall: "xmark.app"
         case .optimize: "wrench.and.screwdriver"
         case .history: "clock.arrow.circlepath"
         }
@@ -76,7 +83,7 @@ final class AppModel {
     /// Popups du lancement. Elles partagent la fenêtre principale : une seule à la fois, les
     /// suivantes attendent que la précédente soit fermée.
     enum LaunchPrompt {
-        case diskAccess, appUpdate, moleUpdate
+        case appUpdate, moleUpdate
     }
 
     private var pendingPrompts: [LaunchPrompt] = []
@@ -104,7 +111,6 @@ final class AppModel {
     func bootstrap() async {
         if !launchPromptsStarted {
             launchPromptsStarted = true
-            if diskAccess.shouldPromptAtLaunch { enqueue(.diskAccess) }
             if appUpdate.autoCheck {
                 Task { if await appUpdate.checkAtLaunch() { enqueue(.appUpdate) } }
             }
@@ -135,7 +141,6 @@ final class AppModel {
 
     private func present(_ prompt: LaunchPrompt) {
         switch prompt {
-        case .diskAccess: diskAccess.showSheet = true
         case .appUpdate: appUpdate.showSheet = true
         case .moleUpdate: update.showSheet = true
         }
@@ -149,6 +154,38 @@ final class AppModel {
             try? await Task.sleep(for: .milliseconds(300))
             guard !isShowingSheet, !pendingPrompts.isEmpty else { return }
             present(pendingPrompts.removeFirst())
+        }
+    }
+
+    // MARK: - Actualisation de la page affichée (barre d'outils et ⌘R)
+
+    var canRefreshPage: Bool {
+        guard isMoleInstalled else { return false }
+        switch page ?? .status {
+        case .status: return false // mise à jour en continu
+        case .analyze: return !analyze.isLoading
+        case .duplicates: return duplicates.canStart && duplicates.phase != .scanning && duplicates.phase != .trashing
+        case .clean: return clean.phase == .idle || clean.phase == .preview
+        case .purge: return purge.phase != .scanning && purge.phase != .trashing
+        case .installers: return installers.phase != .scanning && installers.phase != .trashing
+        case .uninstall: return !uninstall.loading && uninstall.session == nil
+        case .optimize: return !optimize.loadingPreview && optimize.session == nil
+        case .history: return !history.loading
+        }
+    }
+
+    func refreshPage() {
+        guard canRefreshPage else { return }
+        switch page ?? .status {
+        case .status: break
+        case .analyze: analyze.refresh()
+        case .duplicates: duplicates.start()
+        case .clean: clean.scan()
+        case .purge: Task { await purge.scan() }
+        case .installers: Task { await installers.scan() }
+        case .uninstall: Task { await uninstall.load() }
+        case .optimize: Task { await optimize.loadPreview() }
+        case .history: Task { await history.load() }
         }
     }
 
