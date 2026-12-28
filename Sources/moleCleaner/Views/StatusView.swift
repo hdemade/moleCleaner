@@ -58,7 +58,7 @@ struct StatusView: View {
                 Text(Format.percent(snap.cpu?.usage)).font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
                 Spacer()
                 if let cpu = snap.cpu, let l1 = cpu.load1, let l5 = cpu.load5, let l15 = cpu.load15 {
-                    Text(String(format: "charge %.2f · %.2f · %.2f", l1, l5, l15)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    Text("charge " + [l1, l5, l15].map { Format.decimal($0, digits: 2) }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
             Sparkline(samples: store.cpuHistory, tint: .blue, maxValue: 100).frame(height: 50)
@@ -140,7 +140,7 @@ struct StatusView: View {
                 if let cycles = battery.cycle_count { stat("Cycles", "\(cycles)") }
             }
             HStack {
-                if let power = thermal?.system_power, power > 0 { stat("Consommation", String(format: "%.1f W", power)) }
+                if let power = thermal?.system_power, power > 0 { stat("Consommation", Format.decimal(power, digits: 1) + " W") }
                 if let temp = thermal?.battery_temp, temp > 0 { stat("Temp. batterie", String(format: "%.0f °C", temp)) }
                 if let temp = thermal?.cpu_temp, temp > 0 { stat("Temp. CPU", String(format: "%.0f °C", temp)) }
             }
@@ -154,7 +154,7 @@ struct StatusView: View {
                     GridRow {
                         Text(proc.name ?? "?").lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Text(String(format: "%.1f %%", proc.cpu ?? 0)).monospacedDigit().foregroundStyle(usageColor(proc.cpu ?? 0))
+                        Text(Format.decimal(proc.cpu ?? 0, digits: 1) + " %").monospacedDigit().foregroundStyle(usageColor(proc.cpu ?? 0))
                         Text(Format.memory(proc.memory_bytes ?? 0)).monospacedDigit().foregroundStyle(.secondary)
                     }
                     .font(.callout)
