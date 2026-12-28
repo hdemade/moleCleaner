@@ -17,6 +17,8 @@ final class CleanStore {
     private(set) var session: TerminalSession?
     /// Chemins protégés depuis l'aperçu affiché : Mole ne les nettoiera pas.
     private(set) var protectedPaths: Set<String> = []
+    /// Contenu de départ de la liste de protection, si c'est l'app qui l'a créée.
+    @ObservationIgnored private var whitelistSeed: String?
     var lastError: String?
 
     private let moPath: String
@@ -94,11 +96,19 @@ final class CleanStore {
 
     /// Ajoute un chemin à la liste de protection de Mole (`~/.config/mole/whitelist`).
     func protect(_ path: String) {
-        do {
-            try Whitelist.add(path)
-            protectedPaths.insert(path)
-        } catch {
-            lastError = "Impossible de modifier la liste de protection : \(error.localizedDescription)"
+        Task {
+            do {
+                // Un fichier enregistré remplace les protections par défaut de Mole : le premier
+                // chemin protégé doit donc les y recopier.
+                if !Whitelist.exists() {
+                    let defaults = try await Whitelist.moleDefaults(moPath: moPath)
+                    if !Whitelist.exists() { whitelistSeed = try Whitelist.create(defaults: defaults) }
+                }
+                try Whitelist.add(path)
+                protectedPaths.insert(path)
+            } catch {
+                lastError = "Impossible de modifier la liste de protection : \(error.localizedDescription)"
+            }
         }
     }
 
@@ -106,7 +116,7 @@ final class CleanStore {
     func unprotect(_ path: String) {
         guard protectedPaths.contains(path) else { return }
         do {
-            try Whitelist.remove(path)
+            try Whitelist.remove(path, seed: whitelistSeed)
             protectedPaths.remove(path)
         } catch {
             lastError = "Impossible de modifier la liste de protection : \(error.localizedDescription)"
@@ -115,29 +125,66 @@ final class CleanStore {
 }
 
 enum Whitelist {
-    static func entries() -> [String] {
-        guard let text = try? String(contentsOfFile: MoleCLI.whitelistFile, encoding: .utf8) else { return [] }
-        return text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    enum Failure: LocalizedError {
+        case unknownDefaults
+
+        var errorDescription: String? {
+            "les protections par défaut de Mole sont illisibles. Rien n'a été modifié, car elles auraient été perdues."
+        }
     }
 
-    static func add(_ path: String) throws {
-        guard !entries().contains(path) else { return }
-        try FileManager.default.createDirectory(atPath: MoleCLI.configDirectory, withIntermediateDirectories: true)
-        let url = URL(fileURLWithPath: MoleCLI.whitelistFile)
-        var text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+    static func exists(at file: String = MoleCLI.whitelistFile) -> Bool {
+        // attributesOfItem voit aussi un lien symbolique cassé, contrairement à fileExists.
+        (try? FileManager.default.attributesOfItem(atPath: file)) != nil
+    }
+
+    /// Protections que Mole applique tant qu'aucune liste n'est enregistrée.
+    static func moleDefaults(moPath: String) async throws -> [String] {
+        guard let root = MoleCLI.libexecDirectory(for: moPath) else { throw Failure.unknownDefaults }
+        let script = #"source "$1/lib/core/base.sh" > /dev/null 2>&1 || exit 1; printf '%s\n' "${DEFAULT_WHITELIST_PATTERNS[@]}""#
+        let result = await ProcessRunner.run("/bin/bash", ["-c", script, "moleCleaner", root], includeStderr: false)
+        let patterns = result.output.components(separatedBy: .newlines).filter { !$0.isEmpty }
+        guard result.status == 0, !patterns.isEmpty else { throw Failure.unknownDefaults }
+        return patterns
+    }
+
+    /// Crée la liste avec les protections par défaut et renvoie son contenu.
+    static func create(defaults: [String], at file: String = MoleCLI.whitelistFile) throws -> String {
+        let url = URL(fileURLWithPath: file)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let text = "# Créée par moleCleaner à partir des protections par défaut de Mole.\n"
+            + defaults.map { $0 + "\n" }.joined()
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        return text
+    }
+
+    static func add(_ path: String, to file: String = MoleCLI.whitelistFile) throws {
+        let url = URL(fileURLWithPath: file).resolvingSymlinksInPath()
+        // Une liste illisible doit échouer ici, pas être remplacée par ce seul chemin.
+        var text = try String(contentsOf: url, encoding: .utf8)
+        guard !lines(of: text).contains(path) else { return }
         if !text.isEmpty, !text.hasSuffix("\n") { text += "\n" }
         text += path + "\n"
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// Retire la ligne de ce chemin, sans toucher aux autres ni aux commentaires.
-    static func remove(_ path: String) throws {
-        let url = URL(fileURLWithPath: MoleCLI.whitelistFile)
+    /// Retire la ligne de ce chemin, sans toucher aux autres ni aux commentaires. Une liste créée
+    /// par l'app et revenue à son contenu de départ est supprimée : Mole reprend ses défauts.
+    static func remove(_ path: String, seed: String? = nil, from file: String = MoleCLI.whitelistFile) throws {
+        let url = URL(fileURLWithPath: file).resolvingSymlinksInPath()
         let text = try String(contentsOf: url, encoding: .utf8)
-        let lines = text.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces) != path }
-        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        let kept = text.components(separatedBy: "\n")
+            .filter { $0.trimmingCharacters(in: .whitespaces) != path }
+            .joined(separator: "\n")
+        if let seed, kept == seed {
+            try FileManager.default.removeItem(at: url)
+        } else {
+            try kept.write(to: url, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private static func lines(of text: String) -> [String] {
+        text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
     }
 }
 
