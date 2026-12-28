@@ -15,16 +15,9 @@ struct UninstallView: View {
                         doneTitle: "Désinstallation terminée",
                         hint: "Les apps et leurs fichiers associés partent à la Corbeille.") { store.dismissSession() }
             } else {
-                PageHeader(title: "Désinstallation",
-                           subtitle: "Désinstalle des apps avec leurs préférences, caches, agents de lancement et fichiers cachés. Cocher une app affiche exactement ce que Mole supprimerait. Tout part à la Corbeille.") {
-                    Button { Task { await store.load() } } label: { Label("Actualiser", systemImage: "arrow.clockwise") }
-                        .disabled(store.loading)
-                }
+                PageIntro(text: "Désinstalle des apps avec leurs préférences, caches, agents de lancement et fichiers cachés. Cocher une app affiche exactement ce que Mole supprimerait. Tout part à la Corbeille.")
                 if let error = store.lastError { ErrorBanner(message: error) }
                 if !blockedVolumes.isEmpty { volumesNotice }
-                TextField("Rechercher une application", text: $store.search)
-                    .textFieldStyle(.roundedBorder)
-
                 if store.loading {
                     ProgressView("Inventaire des applications…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -41,17 +34,27 @@ struct UninstallView: View {
                                onReloadPlan: { store.reloadPlan(app) })
                     }
                     .listStyle(.inset(alternatesRowBackgrounds: true))
+                    .searchable(text: $store.search, placement: .toolbar, prompt: "Rechercher une application")
                     footer(store)
                 }
             }
         }
         .padding(20)
         .navigationTitle("Désinstallation")
+        .toolbar {
+            if store.session == nil {
+                ToolbarItem(placement: .primaryAction) { RefreshButton() }
+                ToolbarItem(placement: .primaryAction) {
+                    MainActionButton(title: "Désinstaller…", symbol: "trash") { confirming = true }
+                        .disabled(store.selection.isEmpty || model.lock.active != nil)
+                }
+            }
+        }
         .task {
             blockedVolumes = VolumeAccess.unreadableVolumes()
             if store.apps.isEmpty { await store.load() }
         }
-        .confirmationDialog("Désinstaller \(store.selectedApps.count) application(s) ?", isPresented: $confirming) {
+        .confirmationDialog("Désinstaller \(Format.count(store.selectedApps.count, "application", "applications")) ?", isPresented: $confirming) {
             Button("Désinstaller", role: .destructive) { store.uninstallSelected() }
         } message: {
             Text(store.selectedApps.map(\.name).joined(separator: ", ")
@@ -75,7 +78,7 @@ struct UninstallView: View {
                 }
                 Text("Ajoute moleCleaner à « Accès complet au disque », puis relance l'app.")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(12)
@@ -86,15 +89,14 @@ struct UninstallView: View {
     private func footer(_ store: UninstallStore) -> some View {
         let selectedBytes = store.selectedApps.compactMap { store.sizes[$0.path] }.reduce(0, +)
         return HStack {
-            Text("\(store.apps.count) applications").foregroundStyle(.secondary)
+            Button("Tout décocher") { store.clearSelection() }
+                .disabled(store.selection.isEmpty)
             Spacer()
-            if !store.selection.isEmpty {
-                Text("\(store.selection.count) sélectionnée(s) · \(Format.bytes(selectedBytes))").monospacedDigit()
-                Button("Aucune") { store.clearSelection() }
-            }
-            Button { confirming = true } label: { Label("Désinstaller…", systemImage: "trash") }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.selection.isEmpty || model.lock.active != nil)
+            Text(store.selection.isEmpty
+                 ? Format.count(store.apps.count, "application", "applications")
+                 : "\(Format.count(store.selection.count, "sélectionnée", "sélectionnées")) · \(Format.bytes(selectedBytes))")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
         .font(.callout)
     }
@@ -125,14 +127,13 @@ private struct AppRow: View {
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(.orange.opacity(0.15), in: Capsule())
-                        .foregroundStyle(.orange)
+                        .background(.orange.opacity(0.2), in: Capsule())
                 }
                 Spacer()
                 if case .ready(let plan) = planState {
-                    Text("\(plan.entries.count) élément(s)")
+                    Text(Format.count(plan.entries.count, "élément", "éléments"))
                         .font(.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
                 Text(size.map(Format.bytes) ?? "…").monospacedDigit().foregroundStyle(.secondary)
@@ -171,7 +172,7 @@ private struct AppRow: View {
         case .some(.failed(let message)):
             Label(message, systemImage: "exclamationmark.triangle.fill")
                 .font(.callout)
-                .foregroundStyle(.orange)
+                .statusLabel(.orange)
                 .padding(.bottom, 4)
         case .some(.ready(let plan)):
             VStack(alignment: .leading, spacing: 7) {
@@ -179,7 +180,7 @@ private struct AppRow: View {
                     Label("Mole se limite au bundle de l'app : il n'a pas pu écarter l'existence d'un autre exemplaire installé ailleurs.",
                           systemImage: "exclamationmark.triangle")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .statusLabel(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(plan.groups, id: \.category) { group in
@@ -188,7 +189,7 @@ private struct AppRow: View {
                             .font(.callout.weight(.medium))
                         Text("\(group.entries.count)")
                             .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .monospacedDigit()
                         Spacer()
                         Text(Format.bytes(group.entries.map(\.bytes).reduce(0, +)))
@@ -207,7 +208,7 @@ private struct AppRow: View {
                             Spacer()
                             Text(entry.bytes > 0 ? Format.bytes(entry.bytes) : MoleText.units(entry.sizeText))
                                 .font(.caption)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
                         .padding(.leading, 20)
@@ -224,7 +225,7 @@ private struct AppRow: View {
                 }
                 Text("Mole décide seul de la liste : elle n'est donc pas modifiable ici.")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
             }
             .padding(.bottom, 6)
         }
@@ -235,8 +236,7 @@ private struct AppRow: View {
             .font(.caption2)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(color.opacity(0.15), in: Capsule())
-            .foregroundStyle(color)
+            .background(color.opacity(0.2), in: Capsule())
     }
 
     private func shorten(_ path: String) -> String {

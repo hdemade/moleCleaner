@@ -64,11 +64,32 @@ struct AnalyzeView: View {
     @AppStorage("analyzeSort") private var sort: AnalyzeSort = .size
     @AppStorage("analyzeSortAscending") private var ascending = false
 
-    private static let palette: [Color] = [Brand.teal, Brand.blue, .orange, .purple, .pink, .yellow, .mint, .indigo, .red, .cyan]
-    private static let otherColor = Color.gray.opacity(0.55)
-    private static let freeColor = Color.gray.opacity(0.18)
+    /// Huit teintes nettement différentes, dans un ordre où deux voisines restent distinctes même
+    /// avec un daltonisme. L'ordre fait partie du choix : ne pas le changer sans le revérifier.
+    private static let palette: [Color] = [
+        adaptive(0x257DE0, 0x338CED), // bleu
+        adaptive(0xF47230, 0xE76624), // orange
+        adaptive(0x00B894, 0x00A888), // vert d'eau
+        adaptive(0xF2A600, 0xD28E05), // jaune
+        adaptive(0xEE7FAC, 0xE24D8B), // rose
+        adaptive(0x008A17, 0x0AAC23), // vert
+        adaptive(0x6A4CE2, 0x9887EF), // violet
+        adaptive(0xEC4647, 0xEB6263), // rouge
+    ]
+    private static let otherColor = Color.gray.opacity(0.75)
+    private static let freeColor = Color.gray.opacity(0.35)
     /// Nombre de parts nommées dans le graphique d'un dossier ; le reste est regroupé.
-    private static let maxSlices = 9
+    private static let maxSlices = 8
+
+    private static func adaptive(_ light: Int, _ dark: Int) -> Color {
+        func color(_ hex: Int) -> NSColor {
+            NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                    blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+        }
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? color(dark) : color(light)
+        })
+    }
 
     private var showsBar: Bool { listWidth >= 560 }
     private var showsDate: Bool { listWidth >= 460 }
@@ -77,17 +98,8 @@ struct AnalyzeView: View {
     var body: some View {
         let store = model.analyze
         VStack(alignment: .leading, spacing: 14) {
-            PageHeader(title: "Analyse",
-                       subtitle: "Répartition de l'espace disque calculée par mo analyze. Clique sur un dossier pour voir ce qu'il contient.") {
-                HStack {
-                    Button { store.refresh() } label: { Label("Actualiser", systemImage: "arrow.clockwise") }
-                        .disabled(store.isLoading)
-                    if let path = store.path {
-                        Button { revealInFinder(path) } label: { Label("Finder", systemImage: "folder") }
-                    }
-                }
-            }
-            navigationBar(store)
+            PageIntro(text: "Répartition de l'espace disque calculée par mo analyze. Clique sur un dossier pour voir ce qu'il contient.")
+            location(store)
             if let error = store.lastError { ErrorBanner(message: error) }
 
             if let result = store.current {
@@ -109,6 +121,24 @@ struct AnalyzeView: View {
         }
         .padding(20)
         .navigationTitle("Analyse")
+        .toolbar {
+            ToolbarItemGroup(placement: .navigation) {
+                Button { store.back() } label: { Label("Retour", systemImage: "chevron.left") }
+                    .disabled(store.backStack.isEmpty)
+                    .help("Revenir au niveau précédent")
+                Button { store.open(nil) } label: { Label("Vue d'ensemble du Mac", systemImage: "house") }
+                    .disabled(store.isOverview)
+                    .help("Vue d'ensemble du Mac")
+            }
+            ToolbarItem(placement: .primaryAction) { sortMenu }
+            if let path = store.path {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { revealInFinder(path) } label: { Label("Afficher dans le Finder", systemImage: "folder") }
+                        .help("Afficher dans le Finder")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) { RefreshButton() }
+        }
         .task { await store.start() }
         .onChange(of: store.path) { _, _ in
             highlighted = nil
@@ -118,16 +148,8 @@ struct AnalyzeView: View {
 
     // MARK: - Navigation
 
-    private func navigationBar(_ store: AnalyzeStore) -> some View {
+    private func location(_ store: AnalyzeStore) -> some View {
         HStack(spacing: 8) {
-            Button { store.back() } label: { Image(systemName: "chevron.left") }
-                .disabled(store.backStack.isEmpty)
-                .accessibilityLabel("Revenir au niveau précédent")
-                .help("Revenir au niveau précédent")
-            Button { store.open(nil) } label: { Image(systemName: "house") }
-                .disabled(store.isOverview)
-                .accessibilityLabel("Vue d'ensemble du Mac")
-                .help("Vue d'ensemble du Mac")
             Label(store.path.map(Self.shortPath) ?? "Vue d'ensemble du Mac",
                   systemImage: store.isOverview ? "internaldrive" : "folder")
                 .font(.callout.weight(.medium))
@@ -139,24 +161,27 @@ struct AnalyzeView: View {
                 ProgressView().controlSize(.small)
                 Text("Actualisation…").font(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
             Picker("Trier par", selection: Binding(get: { sort }, set: { newSort in
                 if newSort != sort { ascending = newSort.defaultAscending }
                 sort = newSort
             })) {
                 ForEach(AnalyzeSort.allCases) { Text($0.title).tag($0) }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .help("Trier la liste")
-            Button { ascending.toggle() } label: {
-                Image(systemName: ascending ? "arrow.up" : "arrow.down")
+            .pickerStyle(.inline)
+            Picker("Ordre", selection: $ascending) {
+                Text("Croissant").tag(true)
+                Text("Décroissant").tag(false)
             }
-            .help(ascending ? "Ordre croissant" : "Ordre décroissant")
-            .accessibilityLabel("Inverser l'ordre de tri")
-            .accessibilityValue(ascending ? "Croissant" : "Décroissant")
+            .pickerStyle(.inline)
+        } label: {
+            Label("Trier", systemImage: "arrow.up.arrow.down")
         }
-        .buttonStyle(.borderless)
+        .help("Trier la liste")
     }
 
     private var partialNotice: some View {
@@ -547,7 +572,7 @@ struct AnalyzeView: View {
     private func percentText(_ bytes: Int64, of total: Int64) -> String {
         guard total > 0 else { return "—" }
         let value = Double(bytes) / Double(total) * 100
-        return value < 1 ? "< 1 %" : String(format: "%.0f %%", value)
+        return value < 1 ? "<\u{00A0}1\u{00A0}%" : Format.percent(value)
     }
 
     private static func isInside(_ child: String, _ parent: String) -> Bool {

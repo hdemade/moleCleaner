@@ -34,6 +34,19 @@ enum MoleText {
         return units(counts(trimmed))
     }
 
+    /// Mole écrit cette phrase dans l'aperçu qu'il y ait ou non quelque chose à nettoyer.
+    private static let ambiguousPlan = "app saved states optimized"
+
+    static func isAmbiguousPlan(_ text: String) -> Bool { text.lowercased() == ambiguousPlan }
+
+    /// Vrai si, dans un aperçu, la phrase annonce un changement que Mole ferait.
+    static func isPlanned(_ text: String) -> Bool {
+        let key = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard key != ambiguousPlan else { return false }
+        return key.hasPrefix("would ") || MoleTextTables.planned[key] != nil
+            || firstMatch(in: plannedPatterns, text: key, mode: .preview) != nil
+    }
+
     /// Nom d'un élément à nettoyer : « npm cache » → « Cache npm ». Réservé à ces noms courts, car
     /// ces motifs déformeraient une phrase complète.
     static func localizeLabel(_ text: String) -> String {

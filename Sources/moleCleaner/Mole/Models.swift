@@ -191,8 +191,18 @@ enum Format {
         bytes(Int64(mbPerSecond * 1_048_576)) + "/s"
     }
 
+    /// Nombre à virgule, comme partout ailleurs dans l'app : « 57,8 ».
+    static func decimal(_ value: Double, digits: Int) -> String {
+        String(format: "%.\(digits)f", locale: Locale(identifier: "fr_FR"), value)
+    }
+
     static func percent(_ value: Double?) -> String {
         guard let value else { return "—" }
-        return String(format: "%.0f %%", value)
+        return String(format: "%.0f\u{00A0}%%", value)
+    }
+
+    /// « 1 élément », « 3 éléments ».
+    static func count(_ value: Int, _ singular: String, _ plural: String) -> String {
+        "\(value.formatted())\u{00A0}\(value > 1 ? plural : singular)"
     }
 }

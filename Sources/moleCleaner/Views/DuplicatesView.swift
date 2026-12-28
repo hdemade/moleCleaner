@@ -12,24 +12,26 @@ struct DuplicatesView: View {
     var body: some View {
         @Bindable var store = model.duplicates
         VStack(alignment: .leading, spacing: 14) {
-            PageHeader(title: "Doublons",
-                       subtitle: "Fichiers dont le contenu est identique octet pour octet, quel que soit leur nom. Rien n'est supprimé sans ta confirmation, et les copies partent à la Corbeille.") {
-                EmptyView()
-            }
+            PageIntro(text: "Fichiers dont le contenu est identique octet pour octet, quel que soit leur nom. Rien n'est supprimé sans ta confirmation, et les copies partent à la Corbeille.")
             controls(store)
             if let error = store.lastError { ErrorBanner(message: error) }
-            if let report = store.report { reportView(report) }
+            if let report = store.report {
+                TrashReportView(count: report.count, singular: "copie mise", plural: "copies mises",
+                                bytes: report.bytes, failures: report.failures)
+            }
 
             switch store.phase {
             case .idle:
                 ContentUnavailableView("Cherche des fichiers en double", systemImage: "doc.on.doc",
                                        description: Text("Choisis où chercher, puis lance la recherche. Sont ignorés : les fichiers iCloud non téléchargés, les fichiers cachés, le contenu des paquets (apps, photothèques) et les dossiers de dépendances (node_modules, Pods, DerivedData…)."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .scanning:
                 progressView(store.progress)
             case .ready, .trashing:
                 if store.groups.isEmpty {
                     ContentUnavailableView("Aucun doublon", systemImage: "checkmark.circle",
                                            description: Text("Aucun fichier identique de plus de \(minSizeLabel(store.minSize)) dans \(store.scannedLabel ?? "ce dossier")."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     results(store)
                     footer(store)
@@ -38,7 +40,17 @@ struct DuplicatesView: View {
         }
         .padding(20)
         .navigationTitle("Doublons")
-        .confirmationDialog("Mettre \(store.selection.count) copie(s) à la Corbeille ?", isPresented: $confirming) {
+        .toolbar {
+            if !store.groups.isEmpty {
+                ToolbarItem(placement: .primaryAction) { RefreshButton(title: "Relancer la recherche") }
+                ToolbarItem(placement: .primaryAction) {
+                    MainActionButton(title: "Mettre à la Corbeille…", symbol: "trash") { confirming = true }
+                        .disabled(store.selection.isEmpty || store.fullySelectedGroups > 0 || store.phase != .ready
+                                  || model.lock.active != nil)
+                }
+            }
+        }
+        .confirmationDialog("Mettre \(Format.count(store.selection.count, "copie", "copies")) à la Corbeille ?", isPresented: $confirming) {
             Button("Mettre à la Corbeille (\(Format.bytes(store.selectedBytes)))", role: .destructive) {
                 Task { await store.trashSelected() }
             }
@@ -50,55 +62,86 @@ struct DuplicatesView: View {
     // MARK: - Choix de la recherche
 
     private func controls(_ store: DuplicatesStore) -> some View {
-        @Bindable var store = store
-        let busy = store.phase == .scanning || store.phase == .trashing
-        return HStack(spacing: 10) {
-            Picker("Où chercher", selection: $store.scope) {
-                Text("Recherche globale").tag(DuplicatesStore.Scope.home)
-                Text("Dossier choisi").tag(DuplicatesStore.Scope.folder)
+        // Fenêtre étroite : les réglages passent sur une deuxième ligne au lieu de s'écraser.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                scopeControls(store)
+                Spacer(minLength: 8)
+                searchControls(store)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .disabled(busy)
-
-            if store.scope == .home {
-                Label("Dossier personnel, hors Bibliothèque", systemImage: "house")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .help("La Bibliothèque contient les données internes des apps : y supprimer un doublon pourrait les casser.")
-            } else {
-                Button { store.pickFolder() } label: {
-                    Label(store.folder.map { AnalyzeView.shortPath($0.path) } ?? "Choisir un dossier…", systemImage: "folder")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) { scopeControls(store) }
+                HStack(spacing: 10) {
+                    searchControls(store)
+                    Spacer(minLength: 0)
                 }
-                .disabled(busy)
-                .help(store.folder?.path ?? "Choisir le dossier à analyser")
-            }
-
-            Spacer(minLength: 8)
-
-            Picker("Taille minimale", selection: $store.minSize) {
-                ForEach(Self.minSizes, id: \.0) { Text("≥ \($0.1)").tag($0.0) }
-            }
-            .fixedSize()
-            .disabled(busy)
-            .help("Les petits fichiers sont ignorés : ils libèrent peu de place et sont souvent voulus en double.")
-
-            if store.phase == .scanning {
-                Button("Arrêter") { store.cancel() }
-            } else {
-                Button {
-                    if store.scope == .folder && store.folder == nil { store.pickFolder() }
-                    if store.canStart { store.start() }
-                } label: {
-                    Label("Rechercher", systemImage: "magnifyingglass")
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.phase == .trashing)
             }
         }
+    }
+
+    private func isBusy(_ store: DuplicatesStore) -> Bool { store.phase == .scanning || store.phase == .trashing }
+
+    @ViewBuilder
+    private func scopeControls(_ store: DuplicatesStore) -> some View {
+        @Bindable var store = store
+        let busy = isBusy(store)
+        Picker("Où chercher", selection: $store.scope) {
+            Text("Recherche globale").tag(DuplicatesStore.Scope.home)
+            Text("Dossier choisi").tag(DuplicatesStore.Scope.folder)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+        .disabled(busy)
+
+        if store.scope == .home {
+            Label("Dossier personnel, hors Bibliothèque", systemImage: "house")
+                .lineLimit(1)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .help("La Bibliothèque contient les données internes des apps : y supprimer un doublon pourrait les casser.")
+        } else {
+            Button { store.pickFolder() } label: {
+                Label(store.folder.map { AnalyzeView.shortPath($0.path) } ?? "Choisir un dossier…", systemImage: "folder")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .disabled(busy)
+            .help(store.folder?.path ?? "Choisir le dossier à analyser")
+        }
+    }
+
+    @ViewBuilder
+    private func searchControls(_ store: DuplicatesStore) -> some View {
+        @Bindable var store = store
+        let busy = isBusy(store)
+        Picker("Taille minimale", selection: $store.minSize) {
+            ForEach(Self.minSizes, id: \.0) { Text("≥ \($0.1)").tag($0.0) }
+        }
+        .fixedSize()
+        .disabled(busy)
+        .help("Les petits fichiers sont ignorés : ils libèrent peu de place et sont souvent voulus en double.")
+
+        if store.phase == .scanning {
+            Button("Arrêter") { store.cancel() }
+        } else {
+            // Un seul bouton coloré à la fois : avec des résultats, c'est la mise à la Corbeille.
+            if store.groups.isEmpty {
+                searchButton(store).buttonStyle(.borderedProminent)
+            } else {
+                searchButton(store).buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private func searchButton(_ store: DuplicatesStore) -> some View {
+        Button {
+            if store.scope == .folder && store.folder == nil { store.pickFolder() }
+            if store.canStart { store.start() }
+        } label: {
+            Label("Rechercher", systemImage: "magnifyingglass")
+        }
+        .disabled(store.phase == .trashing)
     }
 
     private func progressView(_ progress: DuplicateScanner.Progress?) -> some View {
@@ -129,9 +172,15 @@ struct DuplicatesView: View {
 
     private func results(_ store: DuplicatesStore) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(store.groups.count) groupe(s) de fichiers identiques · \(Format.bytes(store.totalWasted)) récupérables · \(store.scannedLabel ?? "")")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            HStack {
+                Text("\(Format.count(store.groups.count, "groupe", "groupes")) de fichiers identiques · \(Format.bytes(store.totalWasted)) récupérables · \(store.scannedLabel ?? "")")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button { store.selectCopies() } label: { Label("Cocher les copies", systemImage: "checklist") }
+                    .disabled(store.phase != .ready)
+                    .help("Coche tout sauf le fichier le plus ancien de chaque groupe")
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(store.groups) { group in groupView(group, store: store) }
@@ -155,7 +204,7 @@ struct DuplicatesView: View {
                 if allSelected {
                     Label("Tous les exemplaires sont cochés", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .statusLabel(.orange)
                 }
                 Text("\(Format.bytes(group.wasted)) en trop").font(.caption).foregroundStyle(.secondary)
             }
@@ -173,9 +222,7 @@ struct DuplicatesView: View {
         HStack(spacing: 8) {
             Toggle("\(file.name), \(AnalyzeView.shortPath((file.path as NSString).deletingLastPathComponent))", isOn: Binding(
                 get: { store.selection.contains(file.path) },
-                set: { on in
-                    if on { store.selection.insert(file.path) } else { store.selection.remove(file.path) }
-                }
+                set: { _ in toggle(file, store: store) }
             ))
             .labelsHidden()
             .disabled(store.phase == .trashing)
@@ -196,7 +243,7 @@ struct DuplicatesView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
-            Button { revealInFinder(file.path) } label: { Image(systemName: "magnifyingglass") }
+            Button { revealInFinder(file.path) } label: { Image(systemName: "folder") }
                 .accessibilityLabel("Afficher \(file.name) dans le Finder")
                 .buttonStyle(.borderless)
                 .help("Afficher dans le Finder")
@@ -206,42 +253,35 @@ struct DuplicatesView: View {
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
         .hoverHighlight(cornerRadius: 6, expand: EdgeInsets())
+        .onTapGesture { toggle(file, store: store) }
         .contextMenu {
             Button("Afficher dans le Finder") { revealInFinder(file.path) }
             Button("Ouvrir") { NSWorkspace.shared.open(URL(fileURLWithPath: file.path)) }
         }
     }
 
+    private func toggle(_ file: DuplicateFile, store: DuplicatesStore) {
+        guard store.phase == .ready else { return }
+        if store.selection.contains(file.path) {
+            store.selection.remove(file.path)
+        } else {
+            store.selection.insert(file.path)
+        }
+    }
+
     private func footer(_ store: DuplicatesStore) -> some View {
         HStack {
-            Button("Cocher les copies") { store.selectCopies() }
-                .help("Coche tout sauf le fichier le plus ancien de chaque groupe")
-            Button("Aucun") { store.selection = [] }
+            Button("Tout décocher") { store.selection = [] }
+                .disabled(store.selection.isEmpty)
             Spacer()
             if store.phase == .trashing { ProgressView().controlSize(.small) }
             if store.fullySelectedGroups > 0 {
-                Text("Garde au moins un exemplaire par groupe")
-                    .foregroundStyle(.orange)
+                Label("Garde au moins un exemplaire par groupe", systemImage: "exclamationmark.triangle.fill")
+                    .statusLabel(.orange)
             } else {
-                Text("\(store.selection.count) sélectionné(s) · \(Format.bytes(store.selectedBytes))")
+                Text("\(Format.count(store.selection.count, "sélectionné", "sélectionnés")) · \(Format.bytes(store.selectedBytes))")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-            }
-            Button { confirming = true } label: { Label("Mettre à la Corbeille", systemImage: "trash") }
-                .buttonStyle(.borderedProminent)
-                .disabled(store.selection.isEmpty || store.fullySelectedGroups > 0 || store.phase != .ready
-                          || model.lock.active != nil)
-        }
-        .font(.callout)
-    }
-
-    private func reportView(_ report: DuplicatesStore.TrashReport) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("\(report.count) copie(s) mise(s) à la Corbeille, \(Format.bytes(report.bytes)) récupérables en la vidant.",
-                  systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-            ForEach(report.failures, id: \.self) { failure in
-                Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
         }
         .font(.callout)

@@ -8,18 +8,8 @@ struct CleanView: View {
     var body: some View {
         let store = model.clean
         VStack(alignment: .leading, spacing: 16) {
-            PageHeader(title: "Nettoyage",
-                       subtitle: "Caches, journaux, fichiers temporaires et restes d'applications détectés par mo clean. Les éléments protégés par ta liste de protection sont ignorés.") {
-                if store.phase == .preview, store.preview != nil {
-                    HStack {
-                        Button { store.scan() } label: { Image(systemName: "arrow.clockwise") }
-                            .accessibilityLabel("Relancer l'analyse")
-                            .help("Relancer l'analyse")
-                        Button { confirming = true } label: { Label("Nettoyer…", systemImage: "sparkles") }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(model.lock.active != nil)
-                    }
-                }
+            if store.phase != .running {
+                PageIntro(text: "Caches, journaux, fichiers temporaires et restes d'applications détectés par mo clean. Les éléments protégés par ta liste de protection sont ignorés.")
             }
             if let error = store.lastError { ErrorBanner(message: error) }
 
@@ -32,7 +22,7 @@ struct CleanView: View {
                          onScan: store.scan,
                          onCancel: store.cancelScan)
             case .preview:
-                if let preview = store.preview { PreviewList(preview: preview, groups: store.fileGroups, onProtect: store.protect) }
+                if let preview = store.preview { PreviewList(preview: preview, groups: store.fileGroups) }
             case .running:
                 if let session = store.session {
                     RunHero(session: session,
@@ -45,6 +35,15 @@ struct CleanView: View {
         }
         .padding(20)
         .navigationTitle("Nettoyage")
+        .toolbar {
+            if store.phase == .preview, store.preview != nil {
+                ToolbarItem(placement: .primaryAction) { RefreshButton(title: "Relancer l'analyse") }
+                ToolbarItem(placement: .primaryAction) {
+                    MainActionButton(title: "Nettoyer…", symbol: "sparkles") { confirming = true }
+                        .disabled(model.lock.active != nil)
+                }
+            }
+        }
         .sheet(isPresented: $confirming) {
             ConfirmCleanSheet(preview: store.preview, includeSystem: $includeSystem) {
                 confirming = false
@@ -69,6 +68,7 @@ private struct ScanHero: View {
     let onScan: () -> Void
     let onCancel: () -> Void
     @LocalState private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let diameter: CGFloat = 176
 
@@ -76,29 +76,14 @@ private struct ScanHero: View {
         VStack(spacing: 26) {
             Spacer(minLength: 0)
             ZStack {
-                TimelineView(.animation) { context in
-                    let time = context.date.timeIntervalSinceReferenceDate
-                    // ZStack explicite : sans lui, les deux cercles s'empilent verticalement.
-                    ZStack {
-                        if scanning {
-                            Circle()
-                                .stroke(.quaternary, lineWidth: 5)
-                                .frame(width: diameter + 34, height: diameter + 34)
-                            Circle()
-                                .trim(from: 0, to: 0.3)
-                                .stroke(Brand.angular, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                                .frame(width: diameter + 34, height: diameter + 34)
-                                .rotationEffect(.degrees(time.truncatingRemainder(dividingBy: 1.2) / 1.2 * 360))
-                        } else {
-                            // Halo qui s'élargit et s'estompe en boucle.
-                            let phase = time.truncatingRemainder(dividingBy: 2.4) / 2.4
-                            Circle()
-                                .fill(Brand.gradient)
-                                .frame(width: diameter, height: diameter)
-                                .scaleEffect(1 + 0.32 * phase)
-                                .opacity(0.35 * (1 - phase))
-                        }
-                    }
+                if scanning {
+                    HeroRing(diameter: diameter + 34)
+                } else {
+                    // Halo fixe : rien ne bouge tant qu'aucune analyse n'est lancée.
+                    Circle()
+                        .fill(Brand.gradient)
+                        .opacity(0.14)
+                        .frame(width: diameter + 34, height: diameter + 34)
                 }
 
                 Button(action: onScan) {
@@ -111,7 +96,7 @@ private struct ScanHero: View {
                         VStack(spacing: 8) {
                             Image(systemName: scanning ? "sparkle.magnifyingglass" : "sparkles")
                                 .font(.system(size: 46, weight: .semibold))
-                                .symbolEffect(.pulse, isActive: scanning)
+                                .symbolEffect(.pulse, isActive: scanning && !reduceMotion)
                             Text(scanning ? "Analyse…" : "Analyser")
                                 .font(.title3.weight(.semibold))
                         }
@@ -122,7 +107,7 @@ private struct ScanHero: View {
                 }
                 .buttonStyle(HeroButtonStyle())
                 .disabled(scanning)
-                .scaleEffect(hovering && !scanning ? 1.04 : 1)
+                .scaleEffect(hovering && !scanning && !reduceMotion ? 1.04 : 1)
                 .animation(.spring(response: 0.3, dampingFraction: 0.65), value: hovering)
                 .onHover { hovering = $0 }
                 .keyboardShortcut(.defaultAction)
@@ -139,7 +124,7 @@ private struct ScanHero: View {
                 if !scanning, let freeSpace {
                     Label("\(freeSpace) libres actuellement", systemImage: "internaldrive")
                         .font(.callout)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .padding(.top, 4)
                 }
             }
@@ -163,13 +148,40 @@ private struct HeroButtonStyle: ButtonStyle {
 }
 
 private struct PreviewList: View {
+    @Environment(AppModel.self) private var model
     let preview: CleanPreview
     let groups: [CleanListGroup]
-    let onProtect: (String) -> Void
+
+    /// Une catégorie de l'aperçu et les chemins que Mole lui associe.
+    private struct Block: Identifiable {
+        let id: UUID
+        let title: String
+        let entries: [CleanEntry]
+        let bytes: Int64
+        let paths: [CleanListGroup.PathEntry]
+    }
+
+    /// Mole donne les catégories et leurs chemins dans deux listes séparées, réunies ici par titre.
+    /// Les plus grosses viennent en premier.
+    private var blocks: [Block] {
+        var remaining = groups
+        var blocks = preview.categories.filter { !$0.isEmpty }.map { category -> Block in
+            let index = remaining.firstIndex { $0.title.caseInsensitiveCompare(category.title) == .orderedSame }
+            let paths = index.map { remaining.remove(at: $0).paths } ?? []
+            return Block(id: category.id, title: category.title, entries: category.entries,
+                         bytes: category.totalBytes, paths: paths)
+        }
+        // Chemins sans catégorie correspondante : montrés quand même, puisqu'ils seront supprimés.
+        blocks += remaining.map { group in
+            Block(id: group.id, title: group.title, entries: [],
+                  bytes: group.paths.compactMap { MoleParse.bytes(in: $0.size) }.reduce(0, +), paths: group.paths)
+        }
+        return blocks.sorted { $0.bytes > $1.bytes }
+    }
 
     var body: some View {
-        let active = preview.categories.filter { !$0.isEmpty }
         let empty = preview.categories.filter(\.isEmpty)
+        let protectedCount = model.clean.protectedPaths.count
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 24) {
@@ -178,23 +190,27 @@ private struct PreviewList: View {
                     if let free = preview.freeSpace { metric("Espace libre actuel", MoleText.units(free)) }
                     Spacer()
                 }
+                if protectedCount > 0 {
+                    Label("\(Format.count(protectedCount, "chemin protégé", "chemins protégés")) depuis cet aperçu : Mole n'y touchera pas. Relance l'analyse pour mettre le total à jour.",
+                          systemImage: "checkmark.shield.fill")
+                        .font(.callout)
+                        .statusLabel(.green)
+                }
                 if !preview.systemIncluded {
                     Label("Aperçu limité à ton compte : les caches système nécessitent les droits administrateur (option proposée au moment du nettoyage).",
                           systemImage: "info.circle")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+                if model.diskAccess.shouldRemind { diskAccessNotice }
 
-                ForEach(active) { category in
-                    Card(title: MoleText.localize(category.title), symbol: "folder") {
-                        ForEach(category.entries) { entry in
-                            HStack(alignment: .firstTextBaseline) {
-                                if let symbol = entry.kind.symbol {
-                                    Image(systemName: symbol).foregroundStyle(entry.kind.tint).font(.caption)
-                                }
-                                Text(MoleText.localizeLabel(entry.label))
-                                Spacer()
-                                Text(detail(entry)).foregroundStyle(.secondary).monospacedDigit()
+                ForEach(blocks) { block in
+                    Card(title: MoleText.localize(block.title), symbol: "folder",
+                         trailing: block.bytes > 0 ? Format.bytes(block.bytes) : nil) {
+                        ForEach(block.entries) { entry in entryRow(entry) }
+                        if !block.paths.isEmpty {
+                            DisclosureGroup("Voir et protéger les chemins (\(block.paths.count))") {
+                                ForEach(block.paths) { entry in pathRow(entry) }
                             }
                             .font(.callout)
                         }
@@ -206,29 +222,62 @@ private struct PreviewList: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+            }
+        }
+    }
 
-                if !groups.isEmpty {
-                    Card(title: "Détail des chemins", symbol: "list.bullet.indent") {
-                        Text("Clic droit sur un chemin pour l'afficher dans le Finder ou le protéger définitivement.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        ForEach(groups) { group in
-                            DisclosureGroup("\(MoleText.localize(group.title)) (\(group.paths.count))") {
-                                ForEach(group.paths) { entry in
-                                    HStack {
-                                        Text(entry.path).font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                                        Spacer()
-                                        Text(MoleText.localize(entry.size)).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    .contextMenu {
-                                        Button("Afficher dans le Finder") { revealInFinder(MoleParse.expandTilde(entry.path)) }
-                                        Button("Protéger (ne plus nettoyer)") { onProtect(entry.path) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    private var diskAccessNotice: some View {
+        HStack(spacing: 8) {
+            Label("Sans accès complet au disque, Mole ignore les caches des dossiers protégés par macOS.",
+                  systemImage: "lock.shield")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("En savoir plus…") { model.diskAccess.showSheet = true }
+                .controlSize(.small)
+        }
+    }
+
+    private func entryRow(_ entry: CleanEntry) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            if let symbol = entry.kind.symbol {
+                Image(systemName: symbol).foregroundStyle(entry.kind.tint).font(.caption)
+            }
+            Text(MoleText.localizeLabel(entry.label))
+            Spacer()
+            Text(detail(entry)).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .font(.callout)
+    }
+
+    private func pathRow(_ entry: CleanListGroup.PathEntry) -> some View {
+        let isProtected = model.clean.protectedPaths.contains(entry.path)
+        return HStack(spacing: 8) {
+            Text(entry.path)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(isProtected ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(entry.path)
+            Spacer(minLength: 8)
+            if isProtected {
+                Label("Protégé", systemImage: "checkmark.shield.fill").font(.caption).statusLabel(.green)
+                Button("Annuler") { model.clean.unprotect(entry.path) }
+                    .accessibilityLabel("Ne plus protéger \(entry.path)")
+            } else {
+                Text(MoleText.localize(entry.size)).font(.caption).foregroundStyle(.secondary)
+                Button("Protéger") { model.clean.protect(entry.path) }
+                    .help("Ne plus jamais nettoyer ce chemin")
+                    .accessibilityLabel("Protéger \(entry.path)")
+            }
+        }
+        .controlSize(.small)
+        .contextMenu {
+            Button("Afficher dans le Finder") { revealInFinder(MoleParse.expandTilde(entry.path)) }
+            if isProtected {
+                Button("Ne plus protéger") { model.clean.unprotect(entry.path) }
+            } else {
+                Button("Protéger (ne plus nettoyer)") { model.clean.protect(entry.path) }
             }
         }
     }

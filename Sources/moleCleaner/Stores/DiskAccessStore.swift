@@ -17,24 +17,21 @@ final class DiskAccessStore {
     private static let promptKey = "promptFullDiskAccess"
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
 
-    /// Faux après « Refuser » : la popup ne s'affiche plus au lancement. Modifiable dans les Réglages.
-    var promptAtLaunch: Bool {
-        didSet { UserDefaults.standard.set(promptAtLaunch, forKey: Self.promptKey) }
+    /// Signale l'accès manquant dans les pages où il change le résultat. Modifiable dans les Réglages.
+    var showsReminder: Bool {
+        didSet { UserDefaults.standard.set(showsReminder, forKey: Self.promptKey) }
     }
 
     init() {
-        promptAtLaunch = UserDefaults.standard.object(forKey: Self.promptKey) as? Bool ?? true
+        // Même clé que l'ancienne demande au lancement : un refus passé reste respecté.
+        showsReminder = UserDefaults.standard.object(forKey: Self.promptKey) as? Bool ?? true
         refresh()
     }
 
-    var shouldPromptAtLaunch: Bool { promptAtLaunch && hasFullAccess == false }
+    var shouldRemind: Bool { showsReminder && hasFullAccess == false }
 
     func refresh() {
         hasFullAccess = Self.probe()
-    }
-
-    func decline() {
-        promptAtLaunch = false
     }
 
     func openSettings() {
