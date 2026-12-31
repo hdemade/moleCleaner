@@ -18,7 +18,8 @@ struct UninstallView: View {
             } else {
                 PageIntro(text: "Désinstalle des apps avec leurs préférences, caches, agents de lancement et fichiers cachés. Cocher une app affiche exactement ce que Mole supprimerait. Tout part à la Corbeille.")
                 if let error = store.lastError { ErrorBanner(message: error) }
-                if store.needsDiskAccess { accessNotice }
+                // Un disque qui ne répond pas donne le même résultat : on ne réclame l'accès que s'il manque.
+                if store.mayNeedDiskAccess && model.diskAccess.hasFullAccess == false { accessNotice }
                 if store.loading {
                     ProgressView("Inventaire des applications…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {

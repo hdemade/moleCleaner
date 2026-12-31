@@ -423,10 +423,10 @@ final class UninstallStore {
         }
     }
 
-    /// Une app dépliée garde ses réglages et ses caches faute d'accès complet au disque.
-    var needsDiskAccess: Bool {
+    /// Une app dépliée garde ses réglages et ses caches, peut-être faute d'accès complet au disque.
+    var mayNeedDiskAccess: Bool {
         expanded.contains { path in
-            if case .ready(let plan) = plans[path] { return plan.narrowing?.isFixedByDiskAccess ?? false }
+            if case .ready(let plan) = plans[path] { return plan.narrowing?.mayComeFromDiskAccess ?? false }
             return false
         }
     }
