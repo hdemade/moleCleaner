@@ -351,18 +351,39 @@ struct RemovalPlan: Hashable {
 
     /// Pourquoi Mole se limite au bundle et laisse les fichiers annexes de l'app.
     enum Narrowing: Hashable {
-        case unreadablePaths, uncheckedCopies, otherCopy, timedOut
+        /// Mole cite le chemin qu'il n'a pas pu lire.
+        case unreadable(String)
+        /// La recherche s'est arrêtée sans chemin précis : le plus souvent, un disque n'a pas répondu à temps.
+        case incompleteScan
+        case uncheckedCopies, otherCopy, timedOut
 
-        /// L'accès complet au disque lève ces deux causes, pas les autres.
-        var isFixedByDiskAccess: Bool { self == .unreadablePaths || self == .uncheckedCopies }
+        /// Un accès complet au disque manquant peut expliquer ces causes. Il n'est pas la seule
+        /// explication possible : à vérifier avant de le réclamer.
+        var mayComeFromDiskAccess: Bool {
+            switch self {
+            case .unreadable, .incompleteScan, .uncheckedCopies: true
+            case .otherCopy, .timedOut: false
+            }
+        }
 
         var explanation: String {
             switch self {
-            case .unreadablePaths: "Mole n'a pas pu lire certains dossiers."
+            case .unreadable(let path):
+                if let volume = Self.volumeName(of: path) {
+                    "Mole n'a pas pu lire le disque « \(volume) »."
+                } else {
+                    "Mole n'a pas pu lire \(path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))."
+                }
+            case .incompleteScan: "Mole n'a pas pu tout parcourir : un disque n'a sans doute pas répondu à temps. Attends la fin des copies en cours ou éjecte ce disque, puis réanalyse."
             case .uncheckedCopies: "Mole n'a pas pu vérifier s'il existe une autre copie de l'app."
             case .otherCopy: "Une autre copie de l'app s'en sert encore."
             case .timedOut: "La recherche de ses fichiers a pris trop de temps."
             }
+        }
+
+        private static func volumeName(of path: String) -> String? {
+            let parts = path.split(separator: "/")
+            return parts.count == 2 && parts[0] == "Volumes" ? String(parts[1]) : nil
         }
     }
 
@@ -436,7 +457,12 @@ extension MoleParse {
         if text.hasPrefix("Shared leftovers kept") {
             // Le motif peut citer un chemin : on compare le début du texte, pas son contenu.
             if text.hasPrefix("Shared leftovers kept because another copy") { return .otherCopy }
-            return text.hasPrefix("Shared leftovers kept (other copies") ? .uncheckedCopies : .unreadablePaths
+            if text.hasPrefix("Shared leftovers kept (other copies") { return .uncheckedCopies }
+            let citation = "Shared leftovers kept (cannot read "
+            if text.hasPrefix(citation), text.hasSuffix(")") {
+                return .unreadable(String(text.dropFirst(citation.count).dropLast()))
+            }
+            return .incompleteScan
         }
         // Formulations antérieures à Mole 1.77.
         if text.contains("left in place") || text.contains("could not be read") { return .uncheckedCopies }
